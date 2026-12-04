@@ -48,6 +48,8 @@ async function initDb() {
       timezone: "Z",
       connectionLimit: 10,
     });
+    await ensureMenuSchema();
+    await syncMenuSeed();
     await refreshLiveMenu();
     return;
   }
@@ -124,6 +126,7 @@ async function initDb() {
   if (!addonColumns.some((c) => c.COLUMN_NAME === "is_available"))
     await pool.query("ALTER TABLE menu_addons ADD COLUMN is_available TINYINT(1) NOT NULL DEFAULT 1");
 
+  await ensureMenuSchema();
   await syncMenuSeed();
   await refreshLiveMenu();
 }
@@ -626,3 +629,166 @@ async function loadDbMenu(includeUnavailable = false) {
 async function refreshLiveMenu() {
   liveMenu = await loadDbMenu(false);
 }
+
+async function ensureMenuSchema() {
+  const [tableRows] = await pool.query(
+    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('menu_categories','menu_items','menu_variants','menu_addons')",
+    [DB_NAME],
+  );
+  const tables = new Set(tableRows.map((row) => row.TABLE_NAME));
+
+  if (!tables.has("menu_categories")) {
+    await pool.query(`CREATE TABLE menu_categories (
+      id VARCHAR(40) PRIMARY KEY,
+      name VARCHAR(80) NOT NULL,
+      note VARCHAR(200) NULL,
+      sort_order INT NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  }
+  if (!tables.has("menu_items")) {
+    await pool.query(`CREATE TABLE menu_items (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      category_id VARCHAR(40) NOT NULL,
+      name VARCHAR(100) NOT NULL,
+      description VARCHAR(300) NULL,
+      tag VARCHAR(20) NULL,
+      sort_order INT NOT NULL DEFAULT 1,
+      is_available TINYINT(1) NOT NULL DEFAULT 1,
+      UNIQUE KEY uq_menu_category_name (category_id,name),
+      CONSTRAINT fk_menu_category FOREIGN KEY (category_id) REFERENCES menu_categories(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  }
+  if (!tables.has("menu_variants")) {
+    await pool.query(`CREATE TABLE menu_variants (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      item_id INT NOT NULL,
+      name VARCHAR(30) NOT NULL,
+      price INT NOT NULL,
+      is_available TINYINT(1) NOT NULL DEFAULT 1,
+      UNIQUE KEY uq_variant (item_id,name),
+      CONSTRAINT fk_variant_item FOREIGN KEY (item_id) REFERENCES menu_items(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  }
+  if (!tables.has("menu_addons")) {
+    await pool.query(`CREATE TABLE menu_addons (
+      name VARCHAR(80) PRIMARY KEY,
+      price INT NOT NULL,
+      is_available TINYINT(1) NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  }
+
+  const specs = {
+    menu_categories: [
+      ["sort_order", "INT NOT NULL DEFAULT 1"],
+    ],
+    menu_items: [
+      ["description", "VARCHAR(300) NULL"],
+      ["tag", "VARCHAR(20) NULL"],
+      ["sort_order", "INT NOT NULL DEFAULT 1"],
+      ["is_available", "TINYINT(1) NOT NULL DEFAULT 1"],
+    ],
+    menu_variants: [["is_available", "TINYINT(1) NOT NULL DEFAULT 1"]],
+    menu_addons: [["is_available", "TINYINT(1) NOT NULL DEFAULT 1"]],
+  };
+
+  for (const [table, columns] of Object.entries(specs)) {
+    const [rows] = await pool.query(
+      "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=?",
+      [DB_NAME, table],
+    );
+    const existing = new Set(rows.map((row) => row.COLUMN_NAME));
+    for (const [name, definition] of columns) {
+      if (!existing.has(name))
+        await pool.query(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+    }
+  }
+}
+
+app.get("/api/admin/menu", auth, wrap(async (_, res) => {
+  res.json(await loadDbMenu(true));
+}));
+
+app.post("/api/admin/menu/categories", auth, wrap(async (req, res) => {
+  const id = clean(req.body?.id, 40).toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
+  const name = clean(req.body?.name, 80);
+  if (!id || !name) return res.status(400).json({ error: "Category name is required." });
+  const [[next]] = await pool.query("SELECT COALESCE(MAX(sort_order),0)+1 AS n FROM menu_categories");
+  await pool.query(
+    "INSERT INTO menu_categories (id,name,note,sort_order) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+    [id, name, clean(req.body?.note, 200) || null, next.n],
+  );
+  res.status(201).json({ id, name });
+}));
+
+app.patch("/api/admin/menu/items/:id", auth, wrap(async (req, res) => {
+  const id = +req.params.id;
+  const b = req.body || {};
+  await pool.query(
+    "UPDATE menu_items SET name=?,description=?,tag=?,category_id=?,is_available=? WHERE id=?",
+    [clean(b.name,100), clean(b.description,300)||null, clean(b.tag,20)||null, clean(b.category_id,40), b.is_available?1:0, id],
+  );
+  if (Array.isArray(b.variants)) {
+    for (const variant of b.variants) {
+      const name = clean(variant.name,30);
+      if (!name) continue;
+      if (variant.id) {
+        await pool.query("UPDATE menu_variants SET name=?,price=?,is_available=? WHERE id=? AND item_id=?", [name, Math.max(0,+variant.price||0), variant.is_available?1:0, +variant.id, id]);
+      } else {
+        await pool.query("INSERT INTO menu_variants (item_id,name,price,is_available) VALUES (?,?,?,?)", [id,name,Math.max(0,+variant.price||0),variant.is_available?1:0]);
+      }
+    }
+  }
+  await refreshLiveMenu();
+  res.json({ ok:true });
+}));
+
+app.post("/api/admin/menu/items", auth, wrap(async (req,res) => {
+  const b=req.body||{};
+  const name=clean(b.name,100), categoryId=clean(b.category_id,40);
+  if(!name||!categoryId) return res.status(400).json({error:"Category and item name are required."});
+  const [[next]]=await pool.query("SELECT COALESCE(MAX(sort_order),0)+1 AS n FROM menu_items WHERE category_id=?",[categoryId]);
+  const [result]=await pool.query(
+    "INSERT INTO menu_items (category_id,name,description,tag,sort_order,is_available) VALUES (?,?,?,?,?,?)",
+    [categoryId,name,clean(b.description,300)||null,clean(b.tag,20)||null,next.n,b.is_available===false?0:1],
+  );
+  const variants=Array.isArray(b.variants)&&b.variants.length?b.variants:[{name:"Iced",price:b.price||99}];
+  for(const variant of variants){
+    const variantName=clean(variant.name,30);
+    if(variantName) await pool.query("INSERT INTO menu_variants (item_id,name,price,is_available) VALUES (?,?,?,1)",[result.insertId,variantName,Math.max(0,+variant.price||0)]);
+  }
+  await refreshLiveMenu();
+  res.status(201).json({id:result.insertId});
+}));
+
+app.patch("/api/admin/menu/items/:id/availability", auth, wrap(async(req,res)=>{
+  await pool.query("UPDATE menu_items SET is_available=? WHERE id=?",[req.body?.available?1:0,+req.params.id]);
+  await refreshLiveMenu();
+  res.json({ok:true});
+}));
+
+app.delete("/api/admin/menu/items/:id", auth, wrap(async(req,res)=>{
+  await pool.query("DELETE FROM menu_items WHERE id=?", [+req.params.id]);
+  await refreshLiveMenu();
+  res.json({ok:true});
+}));
+
+app.patch("/api/admin/menu/addons/:name", auth, wrap(async(req,res)=>{
+  const name=decodeURIComponent(req.params.name);
+  await pool.query("UPDATE menu_addons SET price=?,is_available=? WHERE name=?",[Math.max(0,+req.body?.price||0),req.body?.is_available?1:0,name]);
+  await refreshLiveMenu();
+  res.json({ok:true});
+}));
+
+app.post("/api/admin/menu/addons", auth, wrap(async(req,res)=>{
+  const name=clean(req.body?.name,80);
+  if(!name) return res.status(400).json({error:"Add-on name is required."});
+  await pool.query("INSERT INTO menu_addons (name,price,is_available) VALUES (?,?,1) ON DUPLICATE KEY UPDATE price=VALUES(price),is_available=1",[name,Math.max(0,+req.body?.price||0)]);
+  await refreshLiveMenu();
+  res.status(201).json({ok:true});
+}));
+
+app.delete("/api/admin/menu/addons/:name", auth, wrap(async(req,res)=>{
+  await pool.query("DELETE FROM menu_addons WHERE name=?",[decodeURIComponent(req.params.name)]);
+  await refreshLiveMenu();
+  res.json({ok:true});
+}));

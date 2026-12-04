@@ -210,8 +210,7 @@ async function load() {
 async function setStatus(id, status) {
   const o = data.find((x) => x.id == id);
   if (!o || o.status === status) return;
-  if (status === "cancelled" && !confirm(`Cancel order #${o.order_no}?`))
-    return;
+  if (status === "cancelled" && o.status === "cancelled") return;
   const prev = o.status;
   o.status = status;
   draw(); // optimistic update
@@ -834,7 +833,20 @@ $("menuManagerCategories").onclick = async (event) => {
   }
 
   if (event.target.closest("[data-item-delete]")) {
-    if (!confirm("Delete this menu item and all of its variants?")) return;
+    const deleteButton = event.target.closest("[data-item-delete]");
+    if (!deleteButton.dataset.confirming) {
+      deleteButton.dataset.confirming = "true";
+      deleteButton.textContent = "Confirm Delete?";
+      deleteButton.classList.add("confirm-delete");
+      setTimeout(() => {
+        if (deleteButton.isConnected) {
+          deleteButton.removeAttribute("data-confirming");
+          deleteButton.textContent = "Delete";
+          deleteButton.classList.remove("confirm-delete");
+        }
+      }, 4000);
+      return;
+    }
     try {
       await apiJson(`/api/admin/menu/items/${id}`, { method: "DELETE" });
       toast("Menu item deleted");
@@ -891,14 +903,47 @@ $("menuAddons").onchange = async (event) => {
   } catch (error) { toast(error.message); }
 };
 
-$("addAddonBtn").onclick = async () => {
-  const name = prompt("New add-on name:");
-  if (!name) return;
-  const price = prompt("Add-on price:", "50");
-  if (price === null) return;
+$("addAddonBtn").onclick = () => {
+  $("newAddonForm").hidden = false;
+  $("newAddonName").focus();
+};
+$("cancelNewAddon").onclick = () => {
+  $("newAddonForm").reset();
+  $("newAddonForm").hidden = true;
+};
+$("newAddonForm").onsubmit = async (event) => {
+  event.preventDefault();
   try {
-    await apiJson("/api/admin/menu/addons", { method: "POST", body: JSON.stringify({ name, price }) });
+    await apiJson("/api/admin/menu/addons", {
+      method: "POST",
+      body: JSON.stringify({ name: $("newAddonName").value, price: $("newAddonPrice").value }),
+    });
+    event.target.reset();
+    $("newAddonPrice").value = "50";
+    $("newAddonForm").hidden = true;
     toast("Add-on added");
+    await loadMenuManager();
+  } catch (error) { toast(error.message); }
+};
+
+$("newCategoryToggle").onclick = () => {
+  $("newCategoryForm").hidden = false;
+  $("newCategoryName").focus();
+};
+$("cancelNewCategory").onclick = () => {
+  $("newCategoryForm").reset();
+  $("newCategoryForm").hidden = true;
+};
+$("newCategoryForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const name = $("newCategoryName").value.trim();
+  if (!name) return;
+  const id = name.toLowerCase().replace(/[^a-z0-9_-]/g,"-").replace(/^-+|-+$/g,"");
+  try {
+    await apiJson("/api/admin/menu/categories", { method:"POST", body:JSON.stringify({ id, name }) });
+    event.target.reset();
+    $("newCategoryForm").hidden = true;
+    toast("Category added");
     await loadMenuManager();
   } catch (error) { toast(error.message); }
 };
