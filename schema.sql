@@ -1,7 +1,7 @@
 -- Silong Café tables. The server runs this automatically on start (and creates the database).
 -- To import by hand: CREATE DATABASE silong_cafe; USE silong_cafe; then run this file.
 CREATE TABLE IF NOT EXISTS orders (
-    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     order_no VARCHAR(10) NOT NULL,
     order_date DATE NOT NULL,
     customer VARCHAR(60) NOT NULL,
@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS orders (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE IF NOT EXISTS order_items (
-    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    order_id INT UNSIGNED NOT NULL,
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    order_id INT NOT NULL,
     name VARCHAR(80) NOT NULL,
     variant VARCHAR(30) NULL,
     addons VARCHAR(200) NULL,
@@ -61,26 +61,29 @@ CREATE TABLE IF NOT EXISTS menu_categories (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE IF NOT EXISTS menu_items (
-    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     category_id VARCHAR(40) NOT NULL,
     name VARCHAR(100) NOT NULL,
     description VARCHAR(300) NULL,
     tag VARCHAR(20) NULL,
     sort_order INT NOT NULL,
+    is_available TINYINT(1) NOT NULL DEFAULT 1,
     UNIQUE KEY uq_menu_category_name (category_id, name),
     CONSTRAINT fk_menu_category FOREIGN KEY (category_id) REFERENCES menu_categories (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE IF NOT EXISTS menu_variants (
-    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    item_id INT UNSIGNED NOT NULL,
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    item_id INT NOT NULL,
     name VARCHAR(30) NOT NULL,
     price INT NOT NULL,
+    is_available TINYINT(1) NOT NULL DEFAULT 1,
     UNIQUE KEY uq_variant (item_id, name),
     CONSTRAINT fk_variant_item FOREIGN KEY (item_id) REFERENCES menu_items (id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE IF NOT EXISTS menu_addons (
     name VARCHAR(80) PRIMARY KEY,
-    price INT NOT NULL
+    price INT NOT NULL,
+    is_available TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;

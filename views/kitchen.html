@@ -59,7 +59,9 @@
         ><button class="chip" data-t="Pickup">🛍 Pickup</button>
       </div>
       <div class="acts">
-        <button class="btn alt" id="snd" type="button">🔔 Sound on</button
+        <button class="btn alt" id="menuManagerOpen" type="button">
+          ☕ Manage Menu</button
+        ><button class="btn alt" id="snd" type="button">🔔 Sound on</button
         ><button class="btn ghost" id="hist" type="button">Show finished</button
         ><button class="btn ghost" id="sim" type="button" hidden>
           ＋ Simulate order</button
@@ -159,6 +161,64 @@
           ×
         </button>
         <img id="receiptImage" alt="Payment receipt" />
+      </div>
+    </dialog>
+    <dialog id="menuDlg" class="menu-dialog">
+      <div class="menu-manager">
+        <header class="menu-manager-header">
+          <div>
+            <p class="menu-kicker">Silong Café</p>
+            <h2>Menu &amp; Price Manager</h2>
+          </div>
+          <button
+            class="menu-close"
+            type="button"
+            id="closeMenuManager"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </header>
+
+        <section class="menu-add-section">
+          <h3>＋ Add Menu Item</h3>
+          <form id="menuAddForm">
+            <label
+              >Category<select id="menuAddCategory" required></select
+            ></label>
+            <label
+              >Item Name<input id="menuAddName" maxlength="100" required
+            /></label>
+            <label
+              >Description<input id="menuAddDescription" maxlength="300"
+            /></label>
+            <label
+              >Base / Iced Price<input
+                id="menuAddPrice"
+                type="number"
+                min="0"
+                step="1"
+                value="99"
+                required
+            /></label>
+            <button class="btn" type="submit">Add item</button>
+          </form>
+        </section>
+
+        <section class="addons-section">
+          <div class="section-heading">
+            <h3>Add-ons</h3>
+            <button type="button" class="btn ghost" id="addAddonBtn">
+              ＋ Add add-on
+            </button>
+          </div>
+          <div id="menuAddons"></div>
+        </section>
+
+        <section
+          id="menuManagerCategories"
+          class="menu-manager-categories"
+        ></section>
       </div>
     </dialog>
     <dialog id="salesDlg" class="sales-dialog">

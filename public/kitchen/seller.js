@@ -710,3 +710,195 @@ document.addEventListener("click", (event) => {
   const day = event.target.closest("[data-calendar-date]");
   if (day) setSalesDate(day.dataset.calendarDate, "calendar");
 });
+
+/* ---------- menu & price manager ---------- */
+let menuManagerData = null;
+
+async function apiJson(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+  if (response.status === 401) {
+    window.location.href = "/";
+    throw new Error("Login required");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+async function loadMenuManager() {
+  try {
+    menuManagerData = await apiJson("/api/admin/menu");
+    renderMenuManager();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function renderMenuManager() {
+  if (!menuManagerData) return;
+  const categorySelect = $("menuAddCategory");
+  categorySelect.innerHTML = menuManagerData.categories.map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join("");
+
+  $("menuAddons").innerHTML = menuManagerData.addons.map((addon, index) => `
+    <div class="addon-row" data-addon-index="${index}">
+      <input aria-label="Add-on name" value="${esc(addon.name)}" data-addon-name disabled>
+      <input aria-label="Add-on price" type="number" min="0" value="${addon.price}" data-addon-price>
+      <label class="stock-switch"><input type="checkbox" data-addon-available ${addon.is_available ? "checked" : ""}> <span>${addon.is_available ? "Available" : "Sold out"}</span></label>
+      <button type="button" class="addon-save" data-addon-save>Save</button>
+    </div>`).join("") || '<div class="menu-empty">No add-ons yet.</div>';
+
+  $("menuManagerCategories").innerHTML = menuManagerData.categories.map((category) => `
+    <section class="menu-category">
+      <h3>${esc(category.name)}</h3>
+      ${category.items.map((item) => `
+        <article class="menu-item-row ${item.is_available ? "" : "sold-out"}" data-item-id="${item.id}">
+          <div class="menu-item-fields">
+            <label>Item name<input value="${esc(item.n)}" data-item-name maxlength="100"></label>
+            <label>Category<select data-item-category>${menuManagerData.categories.map((c) => `<option value="${esc(c.id)}" ${c.id === category.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+            <label class="description">Description<input value="${esc(item.d || "")}" data-item-description maxlength="300"></label>
+            <div class="variant-grid">
+              ${item.variants.map((variant) => `
+                <div class="variant-row" data-variant-id="${variant.id}">
+                  <input aria-label="Variant name" value="${esc(variant.name)}" data-variant-name>
+                  <input aria-label="Variant price" type="number" min="0" value="${variant.price}" data-variant-price>
+                  <label class="stock-switch"><input type="checkbox" data-variant-available ${variant.is_available ? "checked" : ""}><span>${variant.is_available ? "On" : "Off"}</span></label>
+                </div>`).join("")}
+              <button type="button" class="btn ghost" data-add-variant>Add variant</button>
+            </div>
+          </div>
+          <div class="menu-item-actions">
+            <label class="stock-switch"><input type="checkbox" data-item-available ${item.is_available ? "checked" : ""}><span>${item.is_available ? "Available" : "Sold out"}</span></label>
+            <button type="button" class="menu-save" data-item-save>Save</button>
+            <button type="button" class="menu-delete" data-item-delete>Delete</button>
+          </div>
+        </article>`).join("") || '<div class="menu-empty">No items in this category.</div>'}
+    </section>`).join("");
+}
+
+$("menuManagerOpen").onclick = () => {
+  $("menuDlg").showModal();
+  loadMenuManager();
+};
+$("closeMenuManager").onclick = () => $("menuDlg").close();
+
+$("menuAddForm").onsubmit = async (event) => {
+  event.preventEvent?.();
+  event.preventDefault();
+  try {
+    await apiJson("/api/admin/menu/items", {
+      method: "POST",
+      body: JSON.stringify({
+        category_id: $("menuAddCategory").value,
+        name: $("menuAddName").value,
+        description: $("menuAddDescription").value,
+        variants: [{ name: "Iced", price: $("menuAddPrice").value }],
+      }),
+    });
+    event.target.reset();
+    $("menuAddPrice").value = "99";
+    toast("Menu item added");
+    await loadMenuManager();
+  } catch (error) { toast(error.message); }
+};
+
+$("menuManagerCategories").onclick = async (event) => {
+  const row = event.target.closest(".menu-item-row");
+  if (!row) return;
+  const id = row.dataset.itemId;
+
+  if (event.target.closest("[data-add-variant]")) {
+    row.querySelector(".variant-grid").insertAdjacentHTML("beforeend", '<div class="variant-row" data-variant-id=""><input aria-label="Variant name" value="Variant" data-variant-name><input aria-label="Variant price" type="number" min="0" value="99" data-variant-price><label class="stock-switch"><input type="checkbox" data-variant-available checked><span>On</span></label></div>');
+  }
+
+  if (event.target.closest("[data-item-save]")) {
+    const variants = [...row.querySelectorAll(".variant-row")].map((variantRow) => ({
+      id: variantRow.dataset.variantId ? +variantRow.dataset.variantId : undefined,
+      name: variantRow.querySelector("[data-variant-name]").value,
+      price: variantRow.querySelector("[data-variant-price]").value,
+      is_available: variantRow.querySelector("[data-variant-available]").checked,
+    }));
+    try {
+      await apiJson(`/api/admin/menu/items/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: row.querySelector("[data-item-name]").value,
+          description: row.querySelector("[data-item-description]").value,
+          category_id: row.querySelector("[data-item-category]").value,
+          is_available: row.querySelector("[data-item-available]").checked,
+          variants,
+        }),
+      });
+      toast("Menu item saved");
+      await loadMenuManager();
+    } catch (error) { toast(error.message); }
+  }
+
+  if (event.target.closest("[data-item-delete]")) {
+    if (!confirm("Delete this menu item and all of its variants?")) return;
+    try {
+      await apiJson(`/api/admin/menu/items/${id}`, { method: "DELETE" });
+      toast("Menu item deleted");
+      await loadMenuManager();
+    } catch (error) { toast(error.message); }
+  }
+};
+
+$("menuManagerCategories").onchange = async (event) => {
+  const stock = event.target.closest("[data-item-available]");
+  if (stock) {
+    stock.closest(".stock-switch").querySelector("span").textContent = stock.checked ? "Available" : "Sold out";
+    const row = stock.closest(".menu-item-row");
+    try {
+      await apiJson(`/api/admin/menu/items/${row.dataset.itemId}/availability`, { method:"PATCH", body: JSON.stringify({ available: stock.checked }) });
+      row.classList.toggle("sold-out", !stock.checked);
+      toast(stock.checked ? "Item is available" : "Item marked sold out");
+    } catch (error) { toast(error.message); }
+  }
+  const variantStock = event.target.closest("[data-variant-available]");
+  if (variantStock) variantStock.closest(".stock-switch").querySelector("span").textContent = variantStock.checked ? "On" : "Off";
+};
+
+$("menuAddons").onclick = async (event) => {
+  const row = event.target.closest(".addon-row");
+  if (!row) return;
+  if (event.target.closest("[data-addon-save]")) {
+    const name = row.querySelector("[data-addon-name]").value;
+    try {
+      await apiJson(`/api/admin/menu/addons/${encodeURIComponent(name)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          price: row.querySelector("[data-addon-price]").value,
+          is_available: row.querySelector("[data-addon-available]").checked,
+        }),
+      });
+      toast("Add-on saved");
+      await loadMenuManager();
+    } catch (error) { toast(error.message); }
+  }
+};
+
+$("menuAddons").onchange = async (event) => {
+  const stock = event.target.closest("[data-addon-available]");
+  if (!stock) return;
+  stock.closest(".stock-switch").querySelector("span").textContent = stock.checked ? "Available" : "Sold out";
+  const row = stock.closest(".addon-row");
+  try {
+    await apiJson(`/api/admin/menu/addons/${encodeURIComponent(row.querySelector("[data-addon-name]").value)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ price: row.querySelector("[data-addon-price]").value, is_available: stock.checked }),
+    });
+    toast(stock.checked ? "Add-on is available" : "Add-on marked sold out");
+  } catch (error) { toast(error.message); }
+};
+
+$("addAddonBtn").onclick = async () => {
+  const name = prompt("New add-on name:");
+  if (!name) return;
+  const price = prompt("Add-on price:", "50");
+  if (price === null) return;
+  try {
+    await apiJson("/api/admin/menu/addons", { method: "POST", body: JSON.stringify({ name, price }) });
+    toast("Add-on added");
+    await loadMenuManager();
+  } catch (error) { toast(error.message); }
+};

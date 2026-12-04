@@ -48,6 +48,7 @@ async function initDb() {
       timezone: "Z",
       connectionLimit: 10,
     });
+    await refreshLiveMenu();
     return;
   }
 
@@ -67,18 +68,24 @@ async function initDb() {
   const ddl = fs
     .readFileSync(path.join(__dirname, "schema.sql"), "utf8")
     .replace(/^--.*$/gm, "");
-  for (const stmt of ddl
-    .split(";")
-    .map((s) => s.trim())
-    .filter(Boolean))
-    await pool.query(stmt);
+  const [[existingOrders]] = await pool.query(
+    "SELECT 1 AS present FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='orders' LIMIT 1",
+    [DB_NAME],
+  );
+  if (!existingOrders) {
+    for (const stmt of ddl
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean))
+      await pool.query(stmt);
+  }
 
   const [columns] = await pool.query(
     "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'orders'",
     [DB_NAME],
   );
   const names = new Set(columns.map((c) => c.COLUMN_NAME));
-  if (!names.has("payment_method"))
+  if (names.has("payment_method"))
     await pool.query(
       "ALTER TABLE orders MODIFY COLUMN payment_method ENUM('Cash','E-Wallet','Bank Transfer') NOT NULL DEFAULT 'Cash'",
     );
@@ -94,6 +101,31 @@ async function initDb() {
     await pool.query(
       "ALTER TABLE orders ADD UNIQUE KEY uq_reference_number (reference_number)",
     );
+
+  const [menuItemColumns] = await pool.query(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'menu_items'",
+    [DB_NAME],
+  );
+  const menuItemNames = new Set(menuItemColumns.map((c) => c.COLUMN_NAME));
+  if (!menuItemNames.has("is_available"))
+    await pool.query("ALTER TABLE menu_items ADD COLUMN is_available TINYINT(1) NOT NULL DEFAULT 1");
+
+  const [variantColumns] = await pool.query(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'menu_variants'",
+    [DB_NAME],
+  );
+  if (!variantColumns.some((c) => c.COLUMN_NAME === "is_available"))
+    await pool.query("ALTER TABLE menu_variants ADD COLUMN is_available TINYINT(1) NOT NULL DEFAULT 1");
+
+  const [addonColumns] = await pool.query(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'menu_addons'",
+    [DB_NAME],
+  );
+  if (!addonColumns.some((c) => c.COLUMN_NAME === "is_available"))
+    await pool.query("ALTER TABLE menu_addons ADD COLUMN is_available TINYINT(1) NOT NULL DEFAULT 1");
+
+  await syncMenuSeed();
+  await refreshLiveMenu();
 }
 
 function ensureDb() {
@@ -220,7 +252,10 @@ function orderRateLimit(req, res, next) {
 }
 
 /* ---- public (customer) ---- */
-app.get("/api/menu", (_, res) => res.json(menu));
+app.get("/api/menu", wrap(async (_, res) => {
+  await refreshLiveMenu();
+  res.json(liveMenu);
+}));
 
 app.post(
   "/api/orders",
@@ -284,21 +319,22 @@ app.post(
           .status(409)
           .json({ error: "This reference number has already been used." });
     }
+    const dbMenu = liveMenu || await loadDbMenu(false);
+    const dbItems = new Map(dbMenu.categories.flatMap((c) => c.items).map((i) => [i.n, i]));
+    const dbAddons = new Map(dbMenu.addons.map((a) => [a.name, a.price]));
     const lines = [];
     let total = 0;
     for (const l of b.items) {
       // prices always come from the menu, never from the browser
-      const it = items.get(l.name),
+      const it = dbItems.get(l.name),
         opt = it && it.p.find((o) => o[0] === l.variant),
         qty = Math.floor(Number(l.qty));
       if (!opt || !(qty >= 1 && qty <= 20))
         return res
           .status(400)
           .json({ error: "An item in your order is no longer available." });
-      const ad = (Array.isArray(l.addons) ? l.addons : []).filter((a) =>
-        addons.has(a),
-      );
-      const unit = opt[1] + ad.reduce((s, a) => s + addons.get(a), 0);
+      const ad = (Array.isArray(l.addons) ? l.addons : []).filter((a) => dbAddons.has(a));
+      const unit = opt[1] + ad.reduce((s, a) => s + dbAddons.get(a), 0);
       total += unit * qty;
       lines.push([it.n, opt[0], ad.join(", "), qty, unit]);
     }
@@ -358,7 +394,7 @@ app.post(
 
 app.get(
   "/api/orders/:id",
-  wrap(async (req, res) => {
+  wrap(async req => {
     const [[o]] = await pool.query(
       "SELECT id, order_no, status, total, customer FROM orders WHERE id = ?",
       [+req.params.id || 0],
@@ -503,3 +539,90 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
+let liveMenu = null;
+
+async function syncMenuSeed() {
+  for (let sort = 0; sort < menu.categories.length; sort++) {
+    const category = menu.categories[sort];
+    await pool.query(
+      "INSERT INTO menu_categories (id,name,note,sort_order) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),note=VALUES(note),sort_order=VALUES(sort_order)",
+      [category.id, category.name, category.note || null, sort + 1],
+    );
+  }
+  for (const category of menu.categories) {
+    for (let sort = 0; sort < category.items.length; sort++) {
+      const item = category.items[sort];
+      await pool.query(
+        "INSERT INTO menu_items (category_id,name,description,tag,sort_order,is_available) VALUES (?,?,?,?,?,1) ON DUPLICATE KEY UPDATE name=VALUES(name),description=VALUES(description),tag=VALUES(tag),sort_order=VALUES(sort_order)",
+        [category.id, item.n, item.d || null, item.t || null, sort + 1],
+      );
+      const [[row]] = await pool.query("SELECT id FROM menu_items WHERE category_id=? AND name=?", [category.id, item.n]);
+      if (row) {
+        for (const variant of item.p) {
+          await pool.query(
+            "INSERT IGNORE INTO menu_variants (item_id,name,price,is_available) VALUES (?,?,?,1)",
+            [row.id, variant[0], variant[1]],
+          );
+        }
+      }
+    }
+  }
+  for (const addon of menu.addons) {
+    await pool.query(
+      "INSERT INTO menu_addons (name,price,is_available) VALUES (?,?,1) ON DUPLICATE KEY UPDATE price=VALUES(price)",
+      [addon.name, addon.price],
+    );
+  }
+}
+
+async function loadDbMenu(includeUnavailable = false) {
+  const categories = await pool.query(
+    "SELECT id,name,note,sort_order FROM menu_categories ORDER BY sort_order,id",
+  );
+  const items = await pool.query(
+    includeUnavailable
+      ? "SELECT id,category_id,name,description,tag,sort_order,is_available FROM menu_items ORDER BY sort_order,name"
+      : "SELECT id,category_id,name,description,tag,sort_order,is_available FROM menu_items WHERE is_available=1 ORDER BY sort_order,name",
+  );
+  const variants = await pool.query(
+    includeUnavailable
+      ? "SELECT id,item_id,name,price,is_available FROM menu_variants ORDER BY id"
+      : "SELECT id,item_id,name,price,is_available FROM menu_variants WHERE is_available=1 ORDER BY id",
+  );
+  const addons = await pool.query(
+    includeUnavailable
+      ? "SELECT name,price,is_available FROM menu_addons ORDER BY name"
+      : "SELECT name,price,is_available FROM menu_addons WHERE is_available=1 ORDER BY name",
+  );
+
+  const variantByItem = new Map();
+  for (const row of variants[0]) {
+    if (!variantByItem.has(row.item_id)) variantByItem.set(row.item_id, []);
+    variantByItem.get(row.item_id).push({ id: row.id, name: row.name, price: Number(row.price), is_available: !!row.is_available });
+  }
+
+  return {
+    addons: addons[0].map((a) => ({ name: a.name, price: Number(a.price), is_available: !!a.is_available })),
+    tags: menu.tags,
+    categories: categories[0].map((c) => ({
+      id: c.id,
+      name: c.name,
+      note: c.note,
+      sort_order: c.sort_order,
+      items: items[0].filter((i) => i.category_id === c.id).map((i) => ({
+        id: i.id,
+        n: i.name,
+        d: i.description || undefined,
+        t: i.tag || undefined,
+        is_available: !!i.is_available,
+        p: (variantByItem.get(i.id) || []).map((v) => [v.name, v.price, v.id, v.is_available]),
+        variants: variantByItem.get(i.id) || [],
+      })),
+    })),
+  };
+}
+
+async function refreshLiveMenu() {
+  liveMenu = await loadDbMenu(false);
+}

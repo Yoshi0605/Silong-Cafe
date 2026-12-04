@@ -1,5 +1,9 @@
 {
     "chat.tools.terminal.autoApprove": {
-        "Get-CimInstance": true
+        "Get-CimInstance": true,
+        "/^Set-Location 'C:\\\\silong-mysql\\\\SILONG COPY'; node -e \"require\\('dotenv'\\)\\.config\\(\\);const mysql=require\\('mysql2/promise'\\);\\(async\\(\\)=>\\{const c=await mysql\\.createConnection\\(\\{host:process\\.env\\.DB_HOST,port:\\+process\\.env\\.DB_PORT\\|\\|3306,user:process\\.env\\.DB_USER,password:process\\.env\\.DB_PASSWORD,database:process\\.env\\.DB_NAME,ssl:\\{rejectUnauthorized:false\\}\\}\\);for\\(const t of \\['orders','order_items','menu_items','menu_variants'\\]\\)\\{const \\[\\[r\\]\\]=await c\\.query\\('SHOW CREATE TABLE '\\+t\\);console\\.log\\(r\\['Create Table'\\]\\)\\}await c\\.end\\(\\);\\}\\)\\(\\)\\.catch\\(e=>console\\.error\\(e\\.code,e\\.sqlMessage\\|\\|e\\.message\\)\\);\"$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
     }
 }
