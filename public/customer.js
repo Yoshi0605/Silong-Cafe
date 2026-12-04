@@ -116,11 +116,19 @@ function renderMenu() {
               const lo = Math.min(...i.p.map((o) => o[1])),
                 multi = i.p.length > 1 && i.p[0][1] !== i.p[1][1];
               return `<article class="item" data-n="${i.n}" tabindex="0" role="button" aria-label="Customize ${i.n}">
-      <div class="ico" aria-hidden="true">${ICON[c.id]}</div><b>${i.n}</b>
-      <span>${i.t ? `<span class="badge ${i.t}">${M.tags[i.t]}</span>` : ""}${i.d ? `<br><small>${i.d}</small>` : ""}</span>
-      <span class="pr"><span>${i.p.map((o) => o[0]).join(" / ")}</span><span>${multi ? "from " : ""}${peso(lo)}</span></span>
-      <button class="fav ${favs.has(i.n) ? "on" : ""}" data-fav aria-label="Favorite ${i.n}" aria-pressed="${favs.has(i.n)}">${favs.has(i.n) ? "♥" : "♡"}</button>
-      <button class="add" data-quick aria-label="Quick add ${i.n}">+</button></article>`;
+      <div class="item-header">
+        <div class="ico" aria-hidden="true">${ICON[c.id]}</div>
+        <div class="item-content"><b>${i.n}</b>
+          ${i.t ? `<span class="badge ${i.t}">${M.tags[i.t]}</span>` : ""}
+          ${i.d ? `<small>${i.d}</small>` : ""}
+        </div>
+        <div class="item-actions">
+          <button class="fav ${favs.has(i.n) ? "on" : ""}" data-fav aria-label="Favorite ${i.n}" aria-pressed="${favs.has(i.n)}">${favs.has(i.n) ? "♥" : "♡"}</button>
+          <button class="add" data-quick aria-label="Quick add ${i.n}">+</button>
+        </div>
+      </div>
+      <div class="pr"><span>${i.p.map((o) => o[0]).join(" / ")}</span><span>${multi ? "from " : ""}${peso(lo)}</span></div>
+    </article>`;
             })
             .join("")}</div></section>`,
       )

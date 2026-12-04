@@ -316,7 +316,7 @@ section.cat h2:after {
 .grid {
   display: grid;
   gap: clamp(10px, 1.4vw, 18px);
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.5rem), 1fr));
   margin-top: 14px;
 }
 .item {
@@ -824,6 +824,9 @@ footer .script {
   .quick-head { align-items:flex-start; flex-direction:column; margin-bottom:1.25rem; }
   .quick-controls,.quick-primary,.quick-secondary { grid-template-columns:1fr; gap:.875rem; }
   .quick-add { width:100%; margin-top:.5rem; }
+  .grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,18.5rem),1fr)); }
+  .item-header { gap:.625rem; }
+  .item-header .ico { flex-basis:42px;width:42px;height:42px; }
 }
 @media (max-width: 900px) {
   .quick-controls,.quick-primary,.quick-secondary { grid-template-columns:1fr; }
@@ -839,4 +842,95 @@ footer .script {
 }
 @media (max-width: 420px) {
   .quick-head { align-items: flex-start; flex-direction: column; }
+}
+*, *::before, *::after { box-sizing:border-box; }
+
+body, main, section, article, header, .item, .item-header, .item-content,
+.sheet, .meta, .notes, .pr, .line, .customer-name, .reference-number,
+.order-no, .ticket, .payment-tag { min-width:0; }
+
+.item b,
+.item small,
+.item-content,
+.item .badge,
+.sheet b,
+.sheet small,
+.meta,
+.notes,
+.line,
+.reference-meta,
+.payment-tag,
+.order-no,
+.customer-name,
+.reference-number {
+  overflow-wrap:anywhere;
+  word-break:break-word;
+}
+
+.grid {
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,18.5rem),1fr));
+}
+.item {
+  display:flex;
+  flex-direction:column;
+  height:100%;
+  min-width:0;
+  min-height:112px;
+  overflow:hidden;
+}
+.item-header {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:.75rem;
+  width:100%;
+  min-width:0;
+}
+.item-header .ico {
+  flex:0 0 48px;
+  grid-row:auto;
+}
+.item-content {
+  flex:1 1 auto;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  min-width:0;
+  gap:.25rem;
+}
+.item-content b { padding-right:0;width:100%; }
+.item-actions {
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  gap:.375rem;
+}
+.item-actions .fav,
+.item-actions .add {
+  position:static;
+  flex:0 0 32px;
+  width:32px;
+  height:32px;
+}
+.item .pr {
+  width:100%;
+  margin-top:auto;
+  padding-top:.75rem;
+  align-self:stretch;
+}
+
+dialog {
+  width:min(calc(100% - 2rem),34rem);
+  max-height:90dvh;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+#receiptDlg,
+#itemDlg,
+#cartDlg,
+#doneDlg,
+#adminDlg {
+  width:min(calc(100% - 2rem),34rem);
+  max-height:90dvh;
+  overflow-y:auto;
 }
