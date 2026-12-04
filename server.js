@@ -580,47 +580,75 @@ async function syncMenuSeed() {
 }
 
 async function loadDbMenu(includeUnavailable = false) {
-  const categories = await pool.query(
-    "SELECT id,name,note,sort_order FROM menu_categories ORDER BY sort_order,id",
-  );
-  const items = await pool.query(
-    includeUnavailable
-      ? "SELECT id,category_id,name,description,tag,sort_order,is_available FROM menu_items ORDER BY sort_order,name"
-      : "SELECT id,category_id,name,description,tag,sort_order,is_available FROM menu_items WHERE is_available=1 ORDER BY sort_order,name",
-  );
-  const variants = await pool.query(
-    includeUnavailable
-      ? "SELECT id,item_id,name,price,is_available FROM menu_variants ORDER BY id"
-      : "SELECT id,item_id,name,price,is_available FROM menu_variants WHERE is_available=1 ORDER BY id",
-  );
-  const addons = await pool.query(
-    includeUnavailable
-      ? "SELECT name,price,is_available FROM menu_addons ORDER BY name"
-      : "SELECT name,price,is_available FROM menu_addons WHERE is_available=1 ORDER BY name",
-  );
+  await ensureMenuSchema();
+
+  async function columns(table) {
+    const [rows] = await pool.query(
+      "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=?",
+      [DB_NAME, table],
+    );
+    return new Set(rows.map((row) => row.COLUMN_NAME));
+  }
+
+  const categoryColumns = await columns("menu_categories");
+  const itemColumns = await columns("menu_items");
+  const variantColumns = await columns("menu_variants");
+  const addonColumns = await columns("menu_addons");
+
+  const categoryFields = [
+    "id",
+    "name",
+    categoryColumns.has("note") ? "note" : "NULL AS note",
+    categoryColumns.has("sort_order") ? "sort_order" : "1 AS sort_order",
+  ].join(",");
+  const itemFields = [
+    "id","category_id","name",
+    itemColumns.has("description") ? "description" : "NULL AS description",
+    itemColumns.has("tag") ? "tag" : "NULL AS tag",
+    itemColumns.has("sort_order") ? "sort_order" : "1 AS sort_order",
+    itemColumns.has("is_available") ? "is_available" : "1 AS is_available",
+  ].join(",");
+  const variantFields = [
+    "id","item_id","name","price",
+    variantColumns.has("is_available") ? "is_available" : "1 AS is_available",
+  ].join(",");
+  const addonFields = [
+    "name","price",
+    addonColumns.has("is_available") ? "is_available" : "1 AS is_available",
+  ].join(",");
+
+  const [categories] = await pool.query(`SELECT ${categoryFields} FROM menu_categories ORDER BY ${categoryColumns.has("sort_order") ? "sort_order," : ""}id`);
+  const [items] = await pool.query(`SELECT ${itemFields} FROM menu_items ${includeUnavailable ? "" : "WHERE " + (itemColumns.has("is_available") ? "is_available=1" : "1=1")} ORDER BY ${itemColumns.has("sort_order") ? "sort_order," : ""}name`);
+  const [variants] = await pool.query(`SELECT ${variantFields} FROM menu_variants ${includeUnavailable ? "" : "WHERE " + (variantColumns.has("is_available") ? "is_available=1" : "1=1")} ORDER BY id`);
+  const [addons] = await pool.query(`SELECT ${addonFields} FROM menu_addons ${includeUnavailable ? "" : "WHERE " + (addonColumns.has("is_available") ? "is_available=1" : "1=1")} ORDER BY name`);
 
   const variantByItem = new Map();
-  for (const row of variants[0]) {
+  for (const row of variants) {
     if (!variantByItem.has(row.item_id)) variantByItem.set(row.item_id, []);
-    variantByItem.get(row.item_id).push({ id: row.id, name: row.name, price: Number(row.price), is_available: !!row.is_available });
+    variantByItem.get(row.item_id).push({
+      id: row.id,
+      name: row.name,
+      price: Number(row.price),
+      is_available: row.is_available === undefined ? true : !!row.is_available,
+    });
   }
 
   return {
-    addons: addons[0].map((a) => ({ name: a.name, price: Number(a.price), is_available: !!a.is_available })),
+    addons: addons.map((a) => ({ name:a.name, price:Number(a.price), is_available:a.is_available === undefined ? true : !!a.is_available })),
     tags: menu.tags,
-    categories: categories[0].map((c) => ({
-      id: c.id,
-      name: c.name,
-      note: c.note,
-      sort_order: c.sort_order,
-      items: items[0].filter((i) => i.category_id === c.id).map((i) => ({
-        id: i.id,
-        n: i.name,
-        d: i.description || undefined,
-        t: i.tag || undefined,
-        is_available: !!i.is_available,
-        p: (variantByItem.get(i.id) || []).map((v) => [v.name, v.price, v.id, v.is_available]),
-        variants: variantByItem.get(i.id) || [],
+    categories: categories.map((c) => ({
+      id:c.id,
+      name:c.name,
+      note:c.note || null,
+      sort_order:Number(c.sort_order || 1),
+      items: items.filter((i) => i.category_id === c.id).map((i) => ({
+        id:i.id,
+        n:i.name,
+        d:i.description || undefined,
+        t:i.tag || undefined,
+        is_available:i.is_available === undefined ? true : !!i.is_available,
+        p:(variantByItem.get(i.id)||[]).map((v)=>[v.name,v.price,v.id,v.is_available]),
+        variants:variantByItem.get(i.id)||[],
       })),
     })),
   };
@@ -679,6 +707,7 @@ async function ensureMenuSchema() {
 
   const specs = {
     menu_categories: [
+      ["note", "VARCHAR(200) NULL"],
       ["sort_order", "INT NOT NULL DEFAULT 1"],
     ],
     menu_items: [

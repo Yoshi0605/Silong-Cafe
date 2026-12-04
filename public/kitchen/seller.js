@@ -736,44 +736,48 @@ async function loadMenuManager() {
 function renderMenuManager() {
   if (!menuManagerData) return;
   const categorySelect = $("menuAddCategory");
-  categorySelect.innerHTML = menuManagerData.categories.map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join("");
+  categorySelect.innerHTML = menuManagerData.categories.length
+    ? menuManagerData.categories.map((category) => `<option value="${esc(category.id)}">${esc(category.name)}</option>`).join("")
+    : '<option value="">No categories</option>';
 
   $("menuAddons").innerHTML = menuManagerData.addons.map((addon, index) => `
     <div class="addon-row" data-addon-index="${index}">
-      <input aria-label="Add-on name" value="${esc(addon.name)}" data-addon-name disabled>
-      <input aria-label="Add-on price" type="number" min="0" value="${addon.price}" data-addon-price>
+      <label class="addon-name"><span>Add-on</span><input aria-label="Add-on name" value="${esc(addon.name)}" data-addon-name disabled></label>
+      <label class="addon-price"><span>Price</span><input aria-label="Add-on price" type="number" min="0" value="${addon.price}" data-addon-price></label>
       <label class="stock-switch"><input type="checkbox" data-addon-available ${addon.is_available ? "checked" : ""}> <span>${addon.is_available ? "Available" : "Sold out"}</span></label>
       <button type="button" class="addon-save" data-addon-save>Save</button>
     </div>`).join("") || '<div class="menu-empty">No add-ons yet.</div>';
 
   $("menuManagerCategories").innerHTML = menuManagerData.categories.map((category) => `
     <section class="menu-category">
-      <h3>${esc(category.name)}</h3>
+      <header class="menu-category-header"><h3>${esc(category.name)}</h3><span>${category.items.length} item${category.items.length === 1 ? "" : "s"}</span></header>
       ${category.items.map((item) => `
         <article class="menu-item-row ${item.is_available ? "" : "sold-out"}" data-item-id="${item.id}">
-          <div class="menu-item-fields">
-            <label>Item name<input value="${esc(item.n)}" data-item-name maxlength="100"></label>
-            <label>Category<select data-item-category>${menuManagerData.categories.map((c) => `<option value="${esc(c.id)}" ${c.id === category.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
-            <label class="description">Description<input value="${esc(item.d || "")}" data-item-description maxlength="300"></label>
+          <div class="menu-item-main">
+            <div class="menu-item-heading">
+              <label><span>Item name</span><input value="${esc(item.n)}" data-item-name maxlength="100"></label>
+              <span class="category-badge">${esc(category.name)}</span>
+            </div>
+            <label class="menu-description"><span>Description</span><input value="${esc(item.d || "")}" data-item-description maxlength="300" placeholder="Optional description"></label>
+            <label class="menu-category-select"><span>Category</span><select data-item-category>${menuManagerData.categories.map((c) => `<option value="${esc(c.id)}" ${c.id === category.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
             <div class="variant-grid">
               ${item.variants.map((variant) => `
                 <div class="variant-row" data-variant-id="${variant.id}">
-                  <input aria-label="Variant name" value="${esc(variant.name)}" data-variant-name>
-                  <input aria-label="Variant price" type="number" min="0" value="${variant.price}" data-variant-price>
-                  <label class="stock-switch"><input type="checkbox" data-variant-available ${variant.is_available ? "checked" : ""}><span>${variant.is_available ? "On" : "Off"}</span></label>
+                  <label><span>Variant</span><input aria-label="Variant name" value="${esc(variant.name)}" data-variant-name></label>
+                  <label><span>Price ₱</span><input aria-label="Variant price" type="number" min="0" value="${variant.price}" data-variant-price></label>
+                  <label class="stock-switch variant-switch"><input type="checkbox" data-variant-available ${variant.is_available ? "checked" : ""}><span>${variant.is_available ? "On" : "Off"}</span></label>
                 </div>`).join("")}
-              <button type="button" class="btn ghost" data-add-variant>Add variant</button>
+              <button type="button" class="btn ghost add-variant" data-add-variant>＋ Add variant</button>
             </div>
           </div>
           <div class="menu-item-actions">
-            <label class="stock-switch"><input type="checkbox" data-item-available ${item.is_available ? "checked" : ""}><span>${item.is_available ? "Available" : "Sold out"}</span></label>
+            <label class="stock-switch item-stock"><input type="checkbox" data-item-available ${item.is_available ? "checked" : ""}><span>${item.is_available ? "Available" : "Sold out"}</span></label>
             <button type="button" class="menu-save" data-item-save>Save</button>
             <button type="button" class="menu-delete" data-item-delete>Delete</button>
           </div>
         </article>`).join("") || '<div class="menu-empty">No items in this category.</div>'}
-    </section>`).join("");
+    </section>`).join("") || '<div class="menu-empty">No menu categories found.</div>';
 }
-
 $("menuManagerOpen").onclick = () => {
   $("menuDlg").showModal();
   loadMenuManager();

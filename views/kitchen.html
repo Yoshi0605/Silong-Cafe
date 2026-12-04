@@ -191,7 +191,9 @@
               class="btn ghost category-new-toggle"
               id="newCategoryToggle"
               type="button"
-            >＋ New Category</button>
+            >
+              ＋ New Category
+            </button>
             <label
               >Item Name<input id="menuAddName" maxlength="100" required
             /></label>
@@ -207,25 +209,43 @@
                 value="99"
                 required
             /></label>
-            <button class="btn" type="submit">Add item</button>
+            <button class="btn menu-add-submit" type="submit">Add item</button>
           </form>
           <form id="newCategoryForm" class="inline-menu-form" hidden>
-            <label>Category name<input id="newCategoryName" maxlength="80" required /></label>
+            <label
+              >Category name<input id="newCategoryName" maxlength="80" required
+            /></label>
             <button class="btn" type="submit">Save Category</button>
-            <button class="btn ghost" id="cancelNewCategory" type="button">Cancel</button>
+            <button class="btn ghost" id="cancelNewCategory" type="button">
+              Cancel
+            </button>
           </form>
         </section>
 
         <section class="addons-section">
           <div class="section-heading">
             <h3>Add-ons</h3>
-            <button type="button" class="btn ghost" id="addAddonBtn">＋ Add add-on</button>
+            <button type="button" class="btn ghost" id="addAddonBtn">
+              ＋ Add add-on
+            </button>
           </div>
           <form id="newAddonForm" class="inline-menu-form" hidden>
-            <label>Add-on Name<input id="newAddonName" maxlength="80" required /></label>
-            <label>Price ₱<input id="newAddonPrice" type="number" min="0" step="1" value="50" required /></label>
+            <label
+              >Add-on Name<input id="newAddonName" maxlength="80" required
+            /></label>
+            <label
+              >Price ₱<input
+                id="newAddonPrice"
+                type="number"
+                min="0"
+                step="1"
+                value="50"
+                required
+            /></label>
             <button class="btn" type="submit">Save</button>
-            <button class="btn ghost" id="cancelNewAddon" type="button">Cancel</button>
+            <button class="btn ghost" id="cancelNewAddon" type="button">
+              Cancel
+            </button>
           </form>
           <div id="menuAddons"></div>
         </section>
