@@ -52,25 +52,29 @@
           <p>Choose a drink and add it to your order.</p>
         </header>
         <div class="quick-controls">
-          <label
-            ><span>Category</span
-            ><select id="qc"></select
-          ></label>
-          <label
-            ><span>Drink</span
-            ><select id="qi"></select
-          ></label>
-          <label
-            ><span>Size / style</span
-            ><select id="qv"></select
-          ></label>
-          <label
-            ><span>Qty</span
-            ><select id="qq"></select
-          ></label>
-          <button class="btn quick-add" id="qa" type="button">
-            Add to order
-          </button>
+          <div class="quick-primary">
+            <label
+              ><span>Category</span
+              ><select id="qc"></select
+            ></label>
+            <label
+              ><span>Drink</span
+              ><select id="qi"></select
+            ></label>
+          </div>
+          <div class="quick-secondary">
+            <label class="quick-size"
+              ><span>Size / style</span
+              ><select id="qv"></select
+            ></label>
+            <label class="quick-qty"
+              ><span>Qty</span
+              ><select id="qq"></select
+            ></label>
+            <button class="btn quick-add" id="qa" type="button">
+              Add to order · ₱0
+            </button>
+          </div>
         </div>
       </section>
       <div class="finder">

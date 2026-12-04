@@ -200,11 +200,21 @@ function fillV() {
   $("#qv").innerHTML = find($("#qi").value)
     .p.map((o) => `<option value="${o[0]}">${o[0]} · ${peso(o[1])}</option>`)
     .join("");
+  updateQuickTotal();
 }
 $("#qc").onchange = fillQ;
 $("#qi").onchange = fillV;
+$("#qv").onchange = updateQuickTotal;
+$("#qq").onchange = updateQuickTotal;
 $("#qa").onclick = () =>
   addLine($("#qi").value, $("#qv").value, [], +$("#qq").value);
+function updateQuickTotal() {
+  const item = find($("#qi").value);
+  const variant = item?.p.find((option) => option[0] === $("#qv").value);
+  const qty = Math.max(1, +$("#qq").value || 1);
+  const total = variant ? variant[1] * qty : 0;
+  $("#qa").textContent = `Add to order · ${peso(total)}`;
+}
 
 /* ---------- item sheet ---------- */
 function openItem(it) {
