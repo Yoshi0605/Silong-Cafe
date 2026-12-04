@@ -493,6 +493,8 @@ if (require.main === module) {
     )
     .catch((e) => {
       console.error(`\nCould not connect to MySQL (${e.code || e.message}).`);
+      console.error(e.sqlMessage || e.message);
+      if (e.sql) console.error(`SQL: ${e.sql}`);
       console.error(
         "Check DB_HOST / DB_USER / DB_PASSWORD / DB_SSL in your .env.\n",
       );
