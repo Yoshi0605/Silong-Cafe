@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_provider VARCHAR(30) NULL,
     receipt_url VARCHAR(1024) NULL,
     reference_number VARCHAR(100) NULL,
+    receipt_hash VARCHAR(64) NULL,
+    ocr_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    cancel_reason VARCHAR(255) NULL,
     status ENUM(
         'new',
         'preparing',

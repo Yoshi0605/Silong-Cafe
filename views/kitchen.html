@@ -59,7 +59,9 @@
         ><button class="chip" data-t="Pickup">🛍 Pickup</button>
       </div>
       <div class="acts">
-        <button class="btn alt" id="menuManagerOpen" type="button">
+        <button class="btn ghost" id="auditSafeOpen" type="button">
+          🛡️ Audit Safe</button
+        ><button class="btn alt" id="menuManagerOpen" type="button">
           ☕ Manage Menu</button
         ><button class="btn alt" id="snd" type="button">🔔 Sound on</button
         ><button class="btn ghost" id="hist" type="button">Show finished</button
@@ -331,6 +333,106 @@
         <section id="receiptGallery" hidden>
           <div class="audit-gallery" id="auditGallery"></div>
         </section>
+      </div>
+    </dialog>
+    <dialog id="cancelDlg" class="cancel-dialog">
+      <form class="cancel-sheet" id="cancelForm">
+        <header>
+          <div>
+            <p class="menu-kicker">Audit trail</p>
+            <h2>Cancel order</h2>
+          </div>
+        </header>
+        <p>Select a permanent cancellation reason.</p>
+        <div class="cancel-reasons" role="radiogroup">
+          <button
+            type="button"
+            class="cancel-reason"
+            data-reason="Fake / Invalid Receipt"
+          >
+            Fake / Invalid Receipt
+          </button>
+          <button
+            type="button"
+            class="cancel-reason"
+            data-reason="Duplicate Order"
+          >
+            Duplicate Order
+          </button>
+          <button
+            type="button"
+            class="cancel-reason"
+            data-reason="Customer Cancelled"
+          >
+            Customer Cancelled
+          </button>
+          <button
+            type="button"
+            class="cancel-reason"
+            data-reason="Out of Stock"
+          >
+            Out of Stock
+          </button>
+        </div>
+        <div class="cancel-actions">
+          <button type="button" class="btn ghost" id="cancelReasonClose">
+            Keep order</button
+          ><button type="submit" class="btn alt" id="confirmCancel" disabled>
+            Confirm cancellation
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="auditDlg" class="audit-dialog">
+      <div class="audit-sheet">
+        <header class="audit-header">
+          <div>
+            <p class="menu-kicker">Tamper-evident ledger</p>
+            <h2>Audit Safe</h2>
+          </div>
+          <button
+            type="button"
+            class="menu-close"
+            id="closeAudit"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </header>
+        <div class="audit-controls">
+          <div class="audit-presets" role="group" aria-label="Date range">
+            <button
+              type="button"
+              class="audit-preset on"
+              data-audit-preset="today"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              class="audit-preset"
+              data-audit-preset="yesterday"
+            >
+              Yesterday
+            </button>
+            <button type="button" class="audit-preset" data-audit-preset="week">
+              Last 7 Days
+            </button>
+          </div>
+          <label>Custom date<input id="auditCustomDate" type="date" /></label>
+          <label
+            >Audit filter<select id="auditFilter">
+              <option value="all">All Transactions</option>
+              <option value="finished">Finished Only</option>
+              <option value="cancelled">Cancelled / Rejected</option>
+              <option value="review">Manual OCR Review</option>
+            </select></label
+          >
+          <button type="button" class="btn" id="auditExportCsv">
+            Export CSV
+          </button>
+        </div>
+        <div class="audit-ledger" id="auditLedger"></div>
       </div>
     </dialog>
     <script src="/kitchen/seller.js"></script>

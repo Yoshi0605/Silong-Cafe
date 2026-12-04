@@ -82,27 +82,7 @@ async function initDb() {
       await pool.query(stmt);
   }
 
-  const [columns] = await pool.query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'orders'",
-    [DB_NAME],
-  );
-  const names = new Set(columns.map((c) => c.COLUMN_NAME));
-  if (names.has("payment_method"))
-    await pool.query(
-      "ALTER TABLE orders MODIFY COLUMN payment_method ENUM('Cash','E-Wallet','Bank Transfer') NOT NULL DEFAULT 'Cash'",
-    );
-  if (!names.has("payment_provider"))
-    await pool.query(
-      "ALTER TABLE orders ADD COLUMN payment_provider VARCHAR(30) NULL AFTER payment_method",
-    );
-
-  const [indexes] = await pool.query(
-    "SHOW INDEX FROM orders WHERE Key_name = 'uq_reference_number'",
-  );
-  if (!indexes.length)
-    await pool.query(
-      "ALTER TABLE orders ADD UNIQUE KEY uq_reference_number (reference_number)",
-    );
+  await ensureAuditSchema();
 
   const [menuItemColumns] = await pool.query(
     "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'menu_items'",
@@ -291,6 +271,7 @@ app.post(
       .replace(/\s/g, "")
       .toUpperCase();
     const receiptUrl = clean(b.receiptUrl, 1024);
+    let receiptHash = "";
     if (b.paymentMethod !== "Cash") {
       const allowedProviders =
         b.paymentMethod === "E-Wallet"
@@ -313,14 +294,17 @@ app.post(
         return res
           .status(400)
           .json({ error: "A payment receipt photo is required." });
-      const [[existing]] = await pool.query(
-        "SELECT id FROM orders WHERE reference_number = ? LIMIT 1",
-        [referenceNumber],
+      receiptHash = /^[a-f0-9]{64}$/i.test(clean(b.receiptHash,64))
+        ? clean(b.receiptHash,64).toLowerCase()
+        : "";
+      if (!receiptHash)
+        return res.status(400).json({ error: "A valid receipt hash is required." });
+      const [duplicates] = await pool.query(
+        "SELECT id FROM orders WHERE status <> 'cancelled' AND (reference_number=? OR receipt_hash=?) LIMIT 1",
+        [referenceNumber, receiptHash],
       );
-      if (existing)
-        return res
-          .status(409)
-          .json({ error: "This reference number has already been used." });
+      if (duplicates.length)
+        return res.status(409).json({ error: "This receipt or reference number has already been used." });
     }
     const dbMenu = liveMenu || await loadDbMenu(false);
     const dbItems = new Map(dbMenu.categories.flatMap((c) => c.items).map((i) => [i.n, i]));
@@ -356,7 +340,7 @@ app.post(
       );
       const orderNo = String(n).padStart(3, "0");
       const [r] = await c.query(
-        "INSERT INTO orders (order_no, order_date, customer, phone, type, table_no, notes, payment_method, payment_provider, receipt_url, reference_number, total, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO orders (order_no, order_date, customer, phone, type, table_no, notes, payment_method, payment_provider, receipt_url, reference_number, receipt_hash, ocr_verified, total, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
           orderNo,
           day,
@@ -369,7 +353,8 @@ app.post(
           b.paymentMethod === "Cash" ? null : paymentProvider,
           b.paymentMethod === "Cash" ? null : receiptUrl,
           b.paymentMethod === "Cash" ? null : referenceNumber,
-          total,
+          b.paymentMethod === "Cash" ? null : receiptHash,
+          0,
           now,
           now,
         ],
@@ -385,7 +370,7 @@ app.post(
       if (e.code === "ER_DUP_ENTRY") {
         res
           .status(409)
-          .json({ error: "This reference number has already been used." });
+          .json({ error: "This receipt or reference number has already been used." });
         return;
       }
       throw e;
@@ -435,11 +420,23 @@ app.patch(
   "/api/admin/orders/:id",
   auth,
   wrap(async (req, res) => {
-    if (!STATUSES.includes(req.body.status))
+    const status = req.body.status;
+    const allowedReasons = ["Fake / Invalid Receipt", "Duplicate Order", "Customer Cancelled", "Out of Stock"];
+    if (status === "cancelled") {
+      const cancelReason = clean(req.body.cancelReason, 255);
+      if (!allowedReasons.includes(cancelReason))
+        return res.status(400).json({ error: "Choose a valid cancellation reason." });
+      const [r] = await pool.query(
+        "UPDATE orders SET status='cancelled', cancel_reason=?, updated_at=? WHERE id=?",
+        [cancelReason, new Date(), +req.params.id || 0],
+      );
+      return res.json({ ok: r.affectedRows === 1 });
+    }
+    if (!STATUSES.includes(status))
       return res.status(400).json({ error: "Bad status" });
     const [r] = await pool.query(
       "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
-      [req.body.status, new Date(), +req.params.id || 0],
+      [status, new Date(), +req.params.id || 0],
     );
     res.json({ ok: r.affectedRows === 1 });
   }),
@@ -820,4 +817,74 @@ app.delete("/api/admin/menu/addons/:name", auth, wrap(async(req,res)=>{
   await pool.query("DELETE FROM menu_addons WHERE name=?",[decodeURIComponent(req.params.name)]);
   await refreshLiveMenu();
   res.json({ok:true});
+}));
+
+async function ensureAuditSchema() {
+  const [columns] = await pool.query(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='orders'",
+    [DB_NAME],
+  );
+  const names = new Set(columns.map((row) => row.COLUMN_NAME));
+  if (!names.has("receipt_hash"))
+    await pool.query("ALTER TABLE orders ADD COLUMN receipt_hash VARCHAR(64) NULL AFTER reference_number");
+  if (!names.has("ocr_verified"))
+    await pool.query("ALTER TABLE orders ADD COLUMN ocr_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER receipt_hash");
+  if (!names.has("cancel_reason"))
+    await pool.query("ALTER TABLE orders ADD COLUMN cancel_reason VARCHAR(255) NULL AFTER ocr_verified");
+
+  const [indexes] = await pool.query(
+    "SHOW INDEX FROM orders WHERE Key_name='uq_reference_number'",
+  );
+  if (indexes.length)
+    await pool.query("ALTER TABLE orders DROP INDEX uq_reference_number");
+
+  const [receiptHashIndex] = await pool.query(
+    "SHOW INDEX FROM orders WHERE Key_name='idx_receipt_hash'",
+  );
+  if (!receiptHashIndex.length)
+    await pool.query("ALTER TABLE orders ADD KEY idx_receipt_hash (receipt_hash)");
+}
+
+ensureDb()
+  .then(ensureAuditSchema)
+  .catch((e) => {
+    console.error(`\nCould not connect to MySQL (${e.code || e.message}).`);
+    console.error(e.sqlMessage || e.message);
+    if (e.sql) console.error(`SQL: ${e.sql}`);
+    console.error(
+      "Check DB_HOST / DB_USER / DB_PASSWORD / DB_SSL in your .env.\n",
+    );
+    process.exit(1);
+  });
+
+app.post("/api/orders/check-receipt", wrap(async (req, res) => {
+  const referenceNumber = clean(req.body?.referenceNumber, 100).replace(/\s/g, "").toUpperCase();
+  const receiptHash = /^[a-f0-9]{64}$/i.test(clean(req.body?.receiptHash,64)) ? clean(req.body?.receiptHash,64).toLowerCase() : "";
+  if (!referenceNumber || !receiptHash)
+    return res.status(400).json({ error: "A payment reference and receipt hash are required." });
+  const [duplicates] = await pool.query(
+    "SELECT id FROM orders WHERE status <> 'cancelled' AND (reference_number=? OR receipt_hash=?) LIMIT 1",
+    [referenceNumber, receiptHash],
+  );
+  if (duplicates.length)
+    return res.status(409).json({ error: "This receipt or reference number has already been used." });
+  res.json({ ok:true });
+}));
+app.get("/api/admin/audit", auth, wrap(async (req, res) => {
+  await ensureAuditSchema();
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || "")) ? String(req.query.from) : today();
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || "")) ? String(req.query.to) : from;
+  const filter = String(req.query.filter || "all");
+  let condition = "order_date BETWEEN ? AND ?";
+  const params = [from, to];
+  if (filter === "finished") condition += " AND status='done'";
+  if (filter === "cancelled") condition += " AND status='cancelled'";
+  if (filter === "review") condition += " AND payment_method <> 'Cash' AND ocr_verified=FALSE";
+  const [rows] = await pool.query(
+    `SELECT id, order_no, order_date, created_at, customer, type, payment_method, payment_provider,
+      receipt_url, reference_number, receipt_hash, ocr_verified, cancel_reason, status, total
+     FROM orders WHERE ${condition} ORDER BY created_at DESC, id DESC`,
+    params,
+  );
+  res.json(rows);
 }));

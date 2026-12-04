@@ -34,6 +34,7 @@ const fresh = new Set();
 let reportData = null;
 let calendarMonth = null;
 let activeSalesFilter = { type: "today", from: null, to: null };
+let auditRange = { from: manilaDate(), to: manilaDate(), preset:"today" };
 
 /* ---------- helpers ---------- */
 function beep() {
@@ -207,10 +208,20 @@ async function load() {
   detectNew();
   draw();
 }
+let pendingCancelId = null;
+let pendingCancelReason = "";
+
 async function setStatus(id, status) {
   const o = data.find((x) => x.id == id);
   if (!o || o.status === status) return;
-  if (status === "cancelled" && o.status === "cancelled") return;
+  if (status === "cancelled") {
+    pendingCancelId = id;
+    pendingCancelReason = "";
+    document.querySelectorAll(".cancel-reason").forEach((b) => b.classList.remove("on"));
+    $("confirmCancel").disabled = true;
+    $("cancelDlg").showModal();
+    return;
+  }
   const prev = o.status;
   o.status = status;
   draw(); // optimistic update
@@ -523,7 +534,7 @@ async function exportActiveSalesCsv() {
 function downloadSalesCsv(data, filter) {
   const headers = [
     "Order #", "Date & Time (Asia/Manila)", "Customer Name", "Order Type", "Items",
-    "Payment Method", "Payment Provider", "Reference Number", "Total Amount",
+    "Payment Method", "Payment Provider", "Reference Number", "Receipt URL", "OCR Verified", "Cancel Reason", "Total Amount",
   ];
   const rows = data.orders.map((o) => {
     const time = new Date(o.created_at).toLocaleString("en-PH", {
@@ -539,7 +550,7 @@ function downloadSalesCsv(data, filter) {
       .join("; ");
     return [
       o.order_no, time, o.customer, o.type, items,
-      o.payment_method || "Cash", o.payment_provider || "", o.reference_number || "", o.total,
+      o.payment_method || "Cash", o.payment_provider || "", o.reference_number || "", o.receipt_url || "", o.ocr_verified ? "Yes" : "No", o.cancel_reason || "", o.total,
     ];
   });
   const csv = [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
@@ -950,4 +961,87 @@ $("newCategoryForm").onsubmit = async (event) => {
     toast("Category added");
     await loadMenuManager();
   } catch (error) { toast(error.message); }
+};
+
+/* ---------- cancellation reason dialog ---------- */
+document.querySelectorAll(".cancel-reason").forEach((button) => {
+  button.onclick = () => {
+    pendingCancelReason = button.dataset.reason;
+    document.querySelectorAll(".cancel-reason").forEach((b) => b.classList.toggle("on", b === button));
+    $("confirmCancel").disabled = false;
+  };
+});
+$("cancelReasonClose").onclick = () => $("cancelDlg").close();
+$("cancelForm").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!pendingCancelId || !pendingCancelReason) return;
+  try {
+    const r = await fetch(`${API}/${pendingCancelId}`, {
+      method:"PATCH",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({status:"cancelled", cancelReason:pendingCancelReason}),
+    });
+    if (!r.ok) throw 0;
+    $("cancelDlg").close();
+    await load();
+    loadSales();
+  } catch (_) { toast("Could not cancel the order."); }
+}
+
+/* ---------- Audit Safe ---------- */
+function shiftIso(date, days) {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate()+days);
+  return d.toISOString().slice(0,10);
+}
+
+async function loadAuditLedger() {
+  const filter = $("auditFilter").value;
+  try {
+    const r = await fetch(`/api/admin/audit?from=${encodeURIComponent(auditRange.from)}&to=${encodeURIComponent(auditRange.to)}&filter=${encodeURIComponent(filter)}`);
+    if (!r.ok) throw 0;
+    const rows = await r.json();
+    $("auditLedger").innerHTML = rows.length ? `
+      <div class="audit-table-head"><span>Order</span><span>Customer / Payment</span><span>Reference / OCR</span><span>Receipt</span><span>Total / Status</span></div>
+      ${rows.map((o) => {
+        const time = new Date(o.created_at).toLocaleString("en-PH", { timeZone:"Asia/Manila", month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+        const receipt = o.receipt_url ? `<button type="button" class="audit-thumb" data-audit-url="${esc(o.receipt_url)}"><img src="${esc(o.receipt_url)}" alt="Receipt for #${esc(o.order_no)}"></button>` : '<span class="audit-none">Cash / no receipt</span>';
+        return `<article class="audit-row"><div><b>#${esc(o.order_no)}</b><small>${esc(time)}</small></div><div><b>${esc(o.customer)}</b><small>${esc(o.payment_method || "Cash")}${o.payment_provider ? ` · ${esc(o.payment_provider)}` : ""}</small></div><div><code>${esc(o.reference_number || "—")}</code><span class="ocr-badge ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "Verified" : "Manual"}</span></div>${receipt}<div><b>${peso(o.total)}</b><small class="audit-status ${esc(o.status)}">${esc(o.status)}${o.cancel_reason ? `<br>${esc(o.cancel_reason)}` : ""}</small></div></article>`;
+      }).join("")}
+    ` : '<div class="menu-empty">No transactions match this audit filter.</div>';
+  } catch (_) { $("auditLedger").innerHTML = '<div class="menu-empty">Could not load Audit Safe ledger.</div>'; }
+}
+
+$("auditSafeOpen").onclick = () => { $("auditDlg").showModal(); auditRange={from:manilaDate(),to:manilaDate(),preset:"today"}; loadAuditLedger(); };
+$("closeAudit").onclick = () => $("auditDlg").close();
+document.querySelectorAll(".audit-preset").forEach((button) => {
+  button.onclick = () => {
+    document.querySelectorAll(".audit-preset").forEach((b)=>b.classList.toggle("on",b===button));
+    if (button.dataset.auditPreset === "today") auditRange={from:manilaDate(),to:manilaDate(),preset:"today"};
+    if (button.dataset.auditPreset === "yesterday") { const d=shiftIso(manilaDate(),-1); auditRange={from:d,to:d,preset:"yesterday"}; }
+    if (button.dataset.auditPreset === "week") auditRange={from:shiftManilaDate(manilaDate(),-6),to:manilaDate(),preset:"week"};
+    $("auditCustomDate").value="";
+    loadAuditLedger();
+  };
+});
+$("auditCustomDate").onchange = (event) => {
+  if (!event.target.value) return;
+  auditRange={from:event.target.value,to:event.target.value,preset:"custom"};
+  document.querySelectorAll(".audit-preset").forEach((b)=>b.classList.remove("on"));
+  loadAuditLedger();
+};
+$("auditFilter").onchange = loadAuditLedger;
+$("auditLedger").onclick = (event) => {
+  const thumb=event.target.closest("[data-audit-url]");
+  if (thumb) openReceipt(thumb.dataset.auditUrl);
+};
+$("auditExportCsv").onclick = async () => {
+  const filter=$("auditFilter").value;
+  const r=await fetch(`/api/admin/audit?from=${encodeURIComponent(auditRange.from)}&to=${encodeURIComponent(auditRange.to)}&filter=${encodeURIComponent(filter)}`);
+  if(!r.ok){toast("Could not prepare audit export.");return;}
+  const rows=await r.json();
+  const headers=["Order #","Date & Time (Asia/Manila)","Customer","Payment Method","Payment Provider","Reference Number","Receipt URL","Receipt Hash","OCR Verified","Total","Status","Cancel Reason"];
+  const csv=[headers,...rows.map((o)=>[o.order_no,new Date(o.created_at).toLocaleString("en-PH",{timeZone:"Asia/Manila"}),o.customer,o.payment_method||"Cash",o.payment_provider||"",o.reference_number||"",o.receipt_url||"",o.receipt_hash||"",o.ocr_verified?"Yes":"No",o.total,o.status,o.cancel_reason||""])].map((row)=>row.map(csvCell).join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");link.href=url;link.download=`silong-audit-${auditRange.from}-to-${auditRange.to}.csv`;link.click();URL.revokeObjectURL(url);
 };

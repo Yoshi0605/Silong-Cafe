@@ -344,10 +344,21 @@ $("#place").onclick = async () => {
     paymentProvider,
     referenceNumber,
     receiptUrl: "",
+    receiptHash: "",
+    ocrVerified: false,
   };
   try {
-    if (paymentMethod !== "Cash")
+    if (paymentMethod !== "Cash") {
+      body.receiptHash = await sha256File(receiptFile);
+      const preflight = await fetch("/api/orders/check-receipt", {
+        method: "POST",
+        headers: { "Content-Type":"application/json" },
+        body: JSON.stringify({ referenceNumber, receiptHash: body.receiptHash }),
+      });
+      const preflightData = await preflight.json().catch(() => ({}));
+      if (!preflight.ok) throw new Error(preflightData.error || "This receipt or reference number has already been used.");
       body.receiptUrl = await uploadReceipt(receiptFile);
+    }
     let o;
     if (demo) {
       const n = (+localStorage.getItem("silongDemoNo") || 0) + 1;
@@ -611,6 +622,12 @@ $("#f-receipt").onchange = (e) => {
   preview.hidden = false;
 };
 
+async function sha256File(file) {
+  const buffer = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2,"0")).join("");
+}
+
 async function compressReceipt(file) {
   const bitmap = await createImageBitmap(file);
   const maxSize = 1600;
@@ -629,10 +646,12 @@ async function uploadReceipt(file) {
   const config = await configRes.json();
   if (!config.cloudName || !config.uploadPreset)
     throw new Error("Cloudinary upload is not configured.");
+  const hash = await sha256File(file);
   const compressed = await compressReceipt(file);
   const form = new FormData();
   form.append("file", compressed, "silong-receipt.jpg");
   form.append("upload_preset", config.uploadPreset);
+  form.append("public_id", `silong-receipt-${hash}`);
   $("#upload-status").textContent = "Uploading receipt…";
   const uploadRes = await fetch(
     `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/image/upload`,
