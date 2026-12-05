@@ -17,10 +17,10 @@ let M,
   mode = "",
   q = "",
   type = "Dine-in";
-let cart = JSON.parse(localStorage.getItem("silongCart") || "[]");
+let cart = readStoredArray("silongCart");
 let paymentMethod = "Cash";
 let receiptFile = null;
-let favs = new Set(JSON.parse(localStorage.getItem("silongFavs") || "[]"));
+let favs = new Set(readStoredArray("silongFavs"));
 let paymentProvider = "";
 
 let receiptHashPromise = null;
@@ -42,9 +42,17 @@ const PAYMENT_PROVIDER_RULES = {
 const all = () =>
   M.categories.flatMap((c) => c.items.map((i) => ({ ...i, cat: c.id })));
 const find = (n) => all().find((i) => i.n === n);
-const unit = (l) =>
-  find(l.name).p.find((o) => o[0] === l.variant)[1] +
-  l.addons.reduce((s, a) => s + M.addons.find((x) => x.name === a).price, 0);
+const unit = (l) => {
+  const item = find(l.name);
+  if (!item) return 0;
+  const option = item.p.find((o) => o[0] === l.variant);
+  const variantPrice = option ? Number(option[1]) || 0 : 0;
+  const addonsTotal = (l.addons || []).reduce((sum, name) => {
+    const addon = M.addons.find((x) => x.name === name);
+    return sum + (addon ? Number(addon.price) || 0 : 0);
+  }, 0);
+  return variantPrice + addonsTotal;
+};
 const sum = () => cart.reduce((s, l) => s + unit(l) * l.qty, 0),
   count = () => cart.reduce((s, l) => s + l.qty, 0);
 const save = () => {
@@ -526,6 +534,12 @@ $("#adminForm").onsubmit = async (e) => {
   hours();
   setInterval(hours, 60000);
   poll();
+
+  cart = cart.filter((line) => {
+    const item = find(line.name);
+    return !!item && item.p.some((option) => option[0] === line.variant);
+  });
+  save();
 })();
 
 function setActiveTab(id) {
@@ -559,7 +573,6 @@ function updateActiveCategory() {
   if (atBottom) active = sections[sections.length - 1];
   setActiveTab(active.id);
 }
-window.addEventListener("scroll", updateActiveCategory);
 
 function updateReferenceRules() {
   const rule = PAYMENT_PROVIDER_RULES[paymentProvider];
@@ -639,6 +652,15 @@ $("f-receipt").onchange = (e) => {
   });
   receiptOcrPromise = scanReceipt(receiptFile);
 };
+
+function readStoredArray(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch (_) {
+    return [];
+  }
+}
 
 async function sha256File(file) {
   const buffer = await file.arrayBuffer();

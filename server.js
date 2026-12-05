@@ -18,7 +18,7 @@ const sslRejectUnauthorized =
   "false";
 const conn = {
   host: DB_HOST,
-  port: +process.env.DB_PORT || 3306,
+  port: Number(process.env.DB_PORT) || 3306,
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",
   ...(sslEnabled
@@ -108,6 +108,7 @@ async function initDb() {
 
   await ensureMenuSchema();
   await syncMenuSeed();
+  await ensureAuditSchema();
   await refreshLiveMenu();
 }
 
@@ -388,7 +389,7 @@ app.post(
 
 app.get(
   "/api/orders/:id",
-  wrap(async req => {
+  wrap(async (req, res) => {
     const [[o]] = await pool.query(
       "SELECT id, order_no, status, total, customer FROM orders WHERE id = ?",
       [+req.params.id || 0],
@@ -476,12 +477,29 @@ app.get(
 
     const [orderRows] = await pool.query(
       `SELECT id, order_no, customer, phone, type, table_no, notes,
-              payment_method, payment_provider, receipt_url, reference_number, total,
+              payment_method, payment_provider, receipt_url, reference_number,
+              receipt_hash, ocr_verified, cancel_reason, total,
               created_at, status
        FROM orders WHERE order_date BETWEEN ? AND ? AND status = 'done'
        ORDER BY created_at ASC, id ASC`,
       [from, to],
     );
+
+    const itemRows = orderRows.length
+      ? await pool.query(
+          "SELECT order_id, name, variant, addons, qty, unit_price FROM order_items WHERE order_id IN (?) ORDER BY id",
+          [orderRows.map((order) => order.id)],
+        ).then((result) => result[0])
+      : [];
+    const itemsByOrder = new Map();
+    for (const row of itemRows) {
+      if (!itemsByOrder.has(row.order_id)) itemsByOrder.set(row.order_id, []);
+      itemsByOrder.get(row.order_id).push(row);
+    }
+    const salesOrders = orderRows.map((order) => ({
+      ...order,
+      items: itemsByOrder.get(order.id) || [],
+    }));
 
     const [topRows] = await pool.query(
       `SELECT oi.name, SUM(oi.qty) AS quantity
@@ -503,8 +521,8 @@ app.get(
       ewalletOrders: Number(summary.ewallet_orders),
       bankOrders: Number(summary.bank_orders),
       topSellers: topRows,
-      orders: orderRows,
-      receipts: orderRows
+      orders: salesOrders,
+      receipts: salesOrders
         .filter((o) => o.receipt_url)
         .map((o) => ({
           orderNo: o.order_no,
@@ -860,7 +878,7 @@ ensureDb()
     console.error(
       "Check DB_HOST / DB_USER / DB_PASSWORD / DB_SSL in your .env.\n",
     );
-    process.exit(1);
+    if (require.main === module) process.exit(1);
   });
 
 app.post("/api/orders/check-receipt", wrap(async (req, res) => {

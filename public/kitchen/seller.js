@@ -36,6 +36,7 @@ let calendarMonth = null;
 let activeSalesFilter = { type: "today", from: null, to: null };
 let auditRange = { from: manilaDate(), to: manilaDate(), preset:"today" };
 let auditCalendarMonth = null;
+let loadInFlight = null;
 
 /* ---------- helpers ---------- */
 function beep() {
@@ -191,23 +192,32 @@ function detectNew() {
   seen = new Set(ids);
 }
 async function load() {
-  if (!demo) {
-    try {
-      const r = await fetch(API);
-      if (r.status === 401) {
-        $("mode").textContent = "Login required";
+  if (document.visibilityState === "hidden") return;
+  if (loadInFlight) return loadInFlight;
+  loadInFlight = (async () => {
+    if (!demo) {
+      try {
+        const r = await fetch(API);
+        if (r.status === 401) {
+          $("mode").textContent = "Login required";
+          return;
+        }
+        if (!r.ok) throw 0;
+        data = await r.json();
+        $("mode").textContent = "● Live";
+      } catch (e) {
+        $("mode").textContent = "○ Offline, retrying…";
         return;
       }
-      if (!r.ok) throw 0;
-      data = await r.json();
-      $("mode").textContent = "● Live";
-    } catch (e) {
-      $("mode").textContent = "○ Offline, retrying…";
-      return;
     }
+    detectNew();
+    draw();
+  })();
+  try {
+    await loadInFlight;
+  } finally {
+    loadInFlight = null;
   }
-  detectNew();
-  draw();
 }
 let pendingCancelId = null;
 let pendingCancelReason = "";
@@ -396,7 +406,7 @@ const tick = () => {
 tick();
 setInterval(tick, 15000);
 load();
-setInterval(load, 4000);
+setInterval(load, 6000);
 loadSales();
 setInterval(loadSales, 60000);
 
