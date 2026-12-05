@@ -23,6 +23,11 @@ let receiptFile = null;
 let favs = new Set(JSON.parse(localStorage.getItem("silongFavs") || "[]"));
 let paymentProvider = "";
 
+let receiptHashPromise = null;
+let receiptUploadPromise = null;
+let receiptOcrPromise = null;
+let receiptOcrVerified = false;
+
 const PAYMENT_PROVIDER_RULES = {
   GCash: { regex: /^\d{13}$/, min: 13, max: 13, numeric: true, help: "GCash requires exactly 13 numeric digits" },
   Maya: { regex: /^[A-Za-z0-9]{12,16}$/, min: 12, max: 16, help: "Maya requires 12 to 16 alphanumeric characters" },
@@ -306,39 +311,43 @@ $("#f-types").onclick = (e) => {
 $("#f-name").value = localStorage.getItem("silongName") || "";
 
 $("#place").onclick = async () => {
-  const name = $("#f-name").value.trim();
-  const referenceNumber = $("#f-reference").value.replace(/\s/g, "").trim();
-  $("#err").textContent = "";
+  const name = $("f-name").value.trim();
+  const referenceNumber = $("f-reference").value.replace(/\s/g, "").trim();
+  $("err").textContent = "";
   if (!name) {
-    $("#err").textContent = "Please enter your name.";
-    return $("#f-name").focus();
+    $("err").textContent = "Please enter your name.";
+    return $("f-name").focus();
   }
   if (paymentMethod !== "Cash") {
     if (!paymentProvider) {
-      $("#err").textContent = "Please select a payment provider.";
-      return $("#payment-providers").querySelector(".chip")?.focus();
+      $("err").textContent = "Please select a payment provider.";
+      return $("payment-providers").querySelector(".chip")?.focus();
     }
     const rule = PAYMENT_PROVIDER_RULES[paymentProvider];
     if (!referenceNumber) {
-      $("#err").textContent = "Please enter the payment reference number.";
-      return $("#f-reference").focus();
+      $("err").textContent = "Please enter the payment reference number.";
+      return $("f-reference").focus();
     }
     if (!rule.regex.test(referenceNumber)) {
-      $("#err").textContent = rule.help;
-      return $("#f-reference").focus();
+      $("err").textContent = rule.help;
+      return $("f-reference").focus();
     }
     if (!receiptFile) {
-      $("#err").textContent = "Please attach a photo of the payment receipt.";
-      return $("#f-receipt").focus();
+      $("err").textContent = "Please attach a photo of the payment receipt.";
+      return $("f-receipt").focus();
     }
   }
-  $("#place").disabled = true;
+  const placeButton = $("place");
+  if (placeButton.disabled) return;
+  placeButton.disabled = true;
+  placeButton.textContent = "Placing order...";
+  placeButton.setAttribute("aria-busy", "true");
   const body = {
     customer: name,
-    phone: $("#f-phone").value,
+    phone: $("f-phone").value,
     type,
-    table: type === "Dine-in" ? $("#f-table").value : "",
-    notes: $("#f-notes").value,
+    table: type === "Dine-in" ? $("f-table").value : "",
+    notes: $("f-notes").value,
     items: cart,
     paymentMethod,
     paymentProvider,
@@ -349,61 +358,56 @@ $("#place").onclick = async () => {
   };
   try {
     if (paymentMethod !== "Cash") {
-      body.receiptHash = await sha256File(receiptFile);
-      const preflight = await fetch("/api/orders/check-receipt", {
-        method: "POST",
-        headers: { "Content-Type":"application/json" },
-        body: JSON.stringify({ referenceNumber, receiptHash: body.receiptHash }),
-      });
-      const preflightData = await preflight.json().catch(() => ({}));
-      if (!preflight.ok) throw new Error(preflightData.error || "This receipt or reference number has already been used.");
-      body.receiptUrl = await uploadReceipt(receiptFile);
+      body.receiptHash = await (receiptHashPromise || sha256File(receiptFile));
+      body.receiptUrl = await (receiptUploadPromise || uploadReceipt(receiptFile));
+      if (!body.receiptUrl) throw new Error("Receipt upload is not ready. Please try again.");
+      await (receiptOcrPromise || Promise.resolve("")).catch(() => "");
+      body.ocrVerified = receiptOcrVerified;
     }
     let o;
     if (demo) {
       const n = (+localStorage.getItem("silongDemoNo") || 0) + 1;
       localStorage.setItem("silongDemoNo", n);
-      o = {
-        id: "demo" + n,
-        order_no: String(n).padStart(3, "0"),
-        total: sum(),
-        at: Date.now(),
-      };
+      o = { id: "demo" + n, order_no: String(n).padStart(3, "0"), total: sum(), at: Date.now() };
     } else {
       const r = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || "Something went wrong.");
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "Could not place your order. Please try again.");
       o = j;
     }
     localStorage.setItem("silongName", name);
-    localStorage.setItem(
-      "silongOrder",
-      JSON.stringify({
-        id: o.id,
-        no: o.order_no,
-        total: o.total,
-        name,
-        at: o.at || Date.now(),
-      }),
-    );
+    localStorage.setItem("silongOrder", JSON.stringify({ id:o.id, no:o.order_no, total:o.total, name, at:o.at || Date.now() }));
+    $("dn").textContent = "#" + o.order_no;
+    $("dm").textContent = `Order received · Total ${peso(o.total)}. We’ll call “${name}”.`;
+    $("ds").innerHTML = [["📝","Received"],["☕","Brewing"],["🛎","Ready"]].map(([icon,label],i)=>`<div class="${i===0?"on now":""}"><span>${icon}</span>${label}</div>`).join("");
+    $("track").hidden = false;
+    $("track").textContent = `Order #${o.order_no} · Order received`;
     cart = [];
     save();
-    $("#f-notes").value = "";
-    $("#f-reference").value = "";
-    $("#f-receipt").value = "";
-    $("#receipt-preview").hidden = true;
-    $("#upload-status").textContent = "";
+    $("f-notes").value = "";
+    $("f-reference").value = "";
+    $("f-receipt").value = "";
+    $("receipt-preview").hidden = true;
+    $("upload-status").textContent = "";
     receiptFile = null;
-    $("#cartDlg").close();
-    poll(true);
+    receiptHashPromise = null;
+    receiptUploadPromise = null;
+    receiptOcrPromise = null;
+    $("cartDlg").close();
+    $("doneDlg").showModal();
+    clearTimeout(poll.t);
+    poll.t = setTimeout(() => poll(false), 500);
   } catch (e) {
-    $("#err").textContent = e.message + " Please try again.";
+    $("err").textContent = (e.message || "Could not place your order.") + " Please try again.";
+  } finally {
+    placeButton.disabled = false;
+    placeButton.textContent = "Place order";
+    placeButton.removeAttribute("aria-busy");
   }
-  $("#place").disabled = false;
 };
 
 /* ---------- order tracking ---------- */
@@ -480,7 +484,8 @@ $("#closeAdmin").onclick = () => $("#adminDlg").close();
 $("#adminForm").onsubmit = async (e) => {
   e.preventDefault();
   $("#adminErr").textContent = "";
-  $("#adminSubmit").disabled = true;
+  $("adminSubmit").disabled = true;
+  $("adminSubmit").textContent = "Signing in...";
   try {
     const r = await fetch("/api/admin/login", {
       method: "POST",
@@ -494,7 +499,8 @@ $("#adminForm").onsubmit = async (e) => {
   } catch (e) {
     $("#adminErr").textContent = e.message;
   }
-  $("#adminSubmit").disabled = false;
+  $("adminSubmit").disabled = false;
+  $("adminSubmit").textContent = "Sign in";
 };
 
 /* ---------- start ---------- */
@@ -610,16 +616,28 @@ $("#f-reference").oninput = (e) => {
   updateReferenceRules();
 };
 
-$("#f-receipt").onchange = (e) => {
+$("f-receipt").onchange = (e) => {
   receiptFile = e.target.files?.[0] || null;
-  const preview = $("#receipt-preview");
+  receiptHashPromise = null;
+  receiptUploadPromise = null;
+  receiptOcrPromise = null;
+  receiptOcrVerified = false;
+  const preview = $("receipt-preview");
   if (!receiptFile) {
     preview.hidden = true;
     preview.removeAttribute("src");
+    $("upload-status").textContent = "";
     return;
   }
   preview.src = URL.createObjectURL(receiptFile);
   preview.hidden = false;
+  $("upload-status").textContent = "Preparing receipt…";
+  receiptHashPromise = sha256File(receiptFile);
+  receiptUploadPromise = uploadReceipt(receiptFile).catch((error) => {
+    $("upload-status").textContent = error.message;
+    return null;
+  });
+  receiptOcrPromise = scanReceipt(receiptFile);
 };
 
 async function sha256File(file) {
@@ -662,4 +680,30 @@ async function uploadReceipt(file) {
     throw new Error(upload.error?.message || "Receipt upload failed.");
   $("#upload-status").textContent = "Receipt uploaded.";
   return upload.secure_url;
+}
+
+async function scanReceipt(file) {
+  if (!window.Tesseract) return "";
+  let worker = null;
+  try {
+    worker = await window.Tesseract.createWorker("eng", 1, {
+      logger: (m) => {
+        if (m.status === "recognizing text")
+          $("upload-status").textContent = `Scanning receipt… ${Math.round((m.progress || 0) * 100)}%`;
+      },
+    });
+    const result = await worker.recognize(file);
+    const text = String(result?.data?.text || "").toUpperCase();
+    const normalizedReference = $("f-reference").value.replace(/\s/g, "").trim().toUpperCase();
+    receiptOcrVerified = !!normalizedReference && text.includes(normalizedReference);
+    $("upload-status").textContent = receiptOcrVerified ? "Receipt scanned and verified." : "Receipt scanned. Manual review may be required.";
+    return text;
+  } catch (_) {
+    $("upload-status").textContent = "Receipt ready. OCR could not complete.";
+    return "";
+  } finally {
+    if (worker) {
+      try { await worker.terminate(); } catch (_) {}
+    }
+  }
 }

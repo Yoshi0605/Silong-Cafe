@@ -299,13 +299,9 @@ app.post(
         : "";
       if (!receiptHash)
         return res.status(400).json({ error: "A valid receipt hash is required." });
-      const [duplicates] = await pool.query(
-        "SELECT id FROM orders WHERE status <> 'cancelled' AND (reference_number=? OR receipt_hash=?) LIMIT 1",
-        [referenceNumber, receiptHash],
-      );
-      if (duplicates.length)
-        return res.status(409).json({ error: "This receipt or reference number has already been used." });
     }
+    if (!Array.isArray(b.items) || b.items.length === 0)
+      return res.status(400).json({ error: "Your cart is empty." });
     const dbMenu = liveMenu || await loadDbMenu(false);
     const dbItems = new Map(dbMenu.categories.flatMap((c) => c.items).map((i) => [i.n, i]));
     const dbAddons = new Map(dbMenu.addons.map((a) => [a.name, a.price]));
@@ -330,6 +326,16 @@ app.post(
       c = await pool.getConnection();
     try {
       await c.beginTransaction();
+      if (b.paymentMethod !== "Cash") {
+        const [duplicates] = await c.query(
+          "SELECT id FROM orders WHERE status <> 'cancelled' AND (reference_number=? OR receipt_hash=?) LIMIT 1",
+          [referenceNumber, receiptHash],
+        );
+        if (duplicates.length) {
+          await c.rollback();
+          return res.status(409).json({ error: "This receipt or reference number has already been used." });
+        }
+      }
       await c.query(
         "INSERT INTO daily_counters (order_date, n) VALUES (?, 1) ON DUPLICATE KEY UPDATE n = n + 1",
         [day],
@@ -354,7 +360,7 @@ app.post(
           b.paymentMethod === "Cash" ? null : receiptUrl,
           b.paymentMethod === "Cash" ? null : referenceNumber,
           b.paymentMethod === "Cash" ? null : receiptHash,
-          0,
+          b.paymentMethod !== "Cash" && b.ocrVerified === true ? 1 : 0,
           now,
           now,
         ],
@@ -871,7 +877,6 @@ app.post("/api/orders/check-receipt", wrap(async (req, res) => {
   res.json({ ok:true });
 }));
 app.get("/api/admin/audit", auth, wrap(async (req, res) => {
-  await ensureAuditSchema();
   const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || "")) ? String(req.query.from) : today();
   const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || "")) ? String(req.query.to) : from;
   const filter = String(req.query.filter || "all");

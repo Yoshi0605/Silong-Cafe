@@ -419,7 +419,38 @@
               Last 7 Days
             </button>
           </div>
-          <label>Custom date<input id="auditCustomDate" type="date" /></label>
+          <div class="branded-date audit-date" data-date-picker="audit">
+            <input id="auditCustomDate" type="hidden" />
+            <button
+              class="date-arrow date-prev"
+              type="button"
+              data-audit-step="-1"
+              aria-label="Previous day"
+            >
+              ‹
+            </button>
+            <button
+              class="date-display"
+              id="audit-date-toggle"
+              type="button"
+              data-calendar-toggle="audit"
+            >
+              <span id="audit-date-label">Today</span>
+            </button>
+            <button
+              class="date-arrow date-next"
+              type="button"
+              data-audit-step="1"
+              aria-label="Next day"
+            >
+              ›
+            </button>
+            <div
+              class="branded-calendar audit-calendar"
+              id="audit-calendar"
+              hidden
+            ></div>
+          </div>
           <label
             >Audit filter<select id="auditFilter">
               <option value="all">All Transactions</option>
@@ -429,7 +460,7 @@
             </select></label
           >
           <button type="button" class="btn" id="auditExportCsv">
-            Export CSV
+            Export Audit CSV
           </button>
         </div>
         <div class="audit-ledger" id="auditLedger"></div>

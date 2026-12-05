@@ -35,6 +35,7 @@ let reportData = null;
 let calendarMonth = null;
 let activeSalesFilter = { type: "today", from: null, to: null };
 let auditRange = { from: manilaDate(), to: manilaDate(), preset:"today" };
+let auditCalendarMonth = null;
 
 /* ---------- helpers ---------- */
 function beep() {
@@ -721,8 +722,42 @@ document.addEventListener("click", (event) => {
   if (day) setSalesDate(day.dataset.calendarDate, "calendar");
 });
 
+/* ---------- audit calendar ---------- */
+function setAuditDate(iso) {
+  if (iso > manilaDate()) iso = manilaDate();
+  auditRange = { from: iso, to: iso, preset: "custom" };
+  $("auditCustomDate").value = iso;
+  $("audit-date-label").textContent = formatDateLabel(iso);
+  $("audit-calendar").hidden = true;
+  document.querySelectorAll(".audit-preset").forEach((b) => b.classList.remove("on"));
+  loadAuditLedger();
+}
+
+function renderAuditCalendar() {
+  const calendar = $("audit-calendar");
+  const selected = $("auditCustomDate").value || manilaDate();
+  const selectedDate = dateFromIso(selected);
+  auditCalendarMonth = auditCalendarMonth || new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  const year = auditCalendarMonth.getFullYear();
+  const month = auditCalendarMonth.getMonth();
+  const today = manilaDate();
+  const monthName = new Date(year, month, 1).toLocaleDateString("en-PH", { timeZone:"Asia/Manila", month:"long", year:"numeric" });
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const weekdays = ["Su","Mo","Tu","We","Th","Fr","Sa"];
+  let days = weekdays.map((d) => `<span class="calendar-weekday">${d}</span>`).join("");
+  for (let i = 0; i < firstWeekday; i++) days += '<span class="calendar-empty"></span>';
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${year}-${String(month + 1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+    const future = iso > today;
+    const active = iso === selected;
+    days += `<button type="button" class="calendar-day ${active ? "selected" : ""}" data-audit-date="${iso}" ${future ? "disabled" : ""}>${day}</button>`;
+  }
+  calendar.innerHTML = `<header class="calendar-header"><button type="button" data-audit-month="-1" aria-label="Previous month">‹</button><b>${esc(monthName)}</b><button type="button" data-audit-month="1" aria-label="Next month">›</button></header><div class="calendar-grid">${days}</div>`;
+  calendar.hidden = false;
+}
+
 /* ---------- menu & price manager ---------- */
-let menuManagerData = null;
 
 async function apiJson(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
@@ -1012,24 +1047,42 @@ async function loadAuditLedger() {
   } catch (_) { $("auditLedger").innerHTML = '<div class="menu-empty">Could not load Audit Safe ledger.</div>'; }
 }
 
-$("auditSafeOpen").onclick = () => { $("auditDlg").showModal(); auditRange={from:manilaDate(),to:manilaDate(),preset:"today"}; loadAuditLedger(); };
+$("auditSafeOpen").onclick = () => {
+  $("auditDlg").showModal();
+  auditRange={from:manilaDate(),to:manilaDate(),preset:"today"};
+  $("auditCustomDate").value=manilaDate();
+  $("audit-date-label").textContent=formatDateLabel(manilaDate());
+  document.querySelectorAll(".audit-preset").forEach((b)=>b.classList.toggle("on",b.dataset.auditPreset==="today"));
+  loadAuditLedger();
+};
 $("closeAudit").onclick = () => $("auditDlg").close();
 document.querySelectorAll(".audit-preset").forEach((button) => {
   button.onclick = () => {
     document.querySelectorAll(".audit-preset").forEach((b)=>b.classList.toggle("on",b===button));
-    if (button.dataset.auditPreset === "today") auditRange={from:manilaDate(),to:manilaDate(),preset:"today"};
-    if (button.dataset.auditPreset === "yesterday") { const d=shiftIso(manilaDate(),-1); auditRange={from:d,to:d,preset:"yesterday"}; }
-    if (button.dataset.auditPreset === "week") auditRange={from:shiftManilaDate(manilaDate(),-6),to:manilaDate(),preset:"week"};
-    $("auditCustomDate").value="";
+    if (button.dataset.auditPreset === "today") { auditRange={from:manilaDate(),to:manilaDate(),preset:"today"}; $("auditCustomDate").value=manilaDate(); $("audit-date-label").textContent=formatDateLabel(manilaDate()); }
+    if (button.dataset.auditPreset === "yesterday") { const d=shiftIso(manilaDate(),-1); auditRange={from:d,to:d,preset:"yesterday"}; $("auditCustomDate").value=d; $("audit-date-label").textContent=formatDateLabel(d); }
+    if (button.dataset.auditPreset === "week") { const d=shiftManilaDate(manilaDate(),-6); auditRange={from:d,to:manilaDate(),preset:"week"}; $("auditCustomDate").value=manilaDate(); $("audit-date-label").textContent=`${formatDateLabel(d)} – ${formatDateLabel(manilaDate())}`; }
+    $("audit-calendar").hidden=true;
     loadAuditLedger();
   };
 });
-$("auditCustomDate").onchange = (event) => {
-  if (!event.target.value) return;
-  auditRange={from:event.target.value,to:event.target.value,preset:"custom"};
-  document.querySelectorAll(".audit-preset").forEach((b)=>b.classList.remove("on"));
-  loadAuditLedger();
+$("audit-date-toggle").onclick = (event) => {
+  event.stopPropagation();
+  const calendar=$("audit-calendar");
+  const wasHidden=calendar.hidden;
+  $("audit-calendar").hidden=true;
+  if (wasHidden) renderAuditCalendar();
 };
+document.querySelectorAll("[data-audit-step]").forEach((button) => {
+  button.onclick = () => setAuditDate(shiftManilaDate($("auditCustomDate").value || manilaDate(), Number(button.dataset.auditStep)));
+});
+$("auditDlg").addEventListener("click", (event) => {
+  const monthButton=event.target.closest("[data-audit-month]");
+  if (monthButton) { event.stopPropagation(); auditCalendarMonth.setMonth(auditCalendarMonth.getMonth()+Number(monthButton.dataset.auditMonth)); renderAuditCalendar(); return; }
+  const day=event.target.closest("[data-audit-date]");
+  if (day) setAuditDate(day.dataset.auditDate);
+  if (!event.target.closest(".audit-date")) $("audit-calendar").hidden=true;
+});
 $("auditFilter").onchange = loadAuditLedger;
 $("auditLedger").onclick = (event) => {
   const thumb=event.target.closest("[data-audit-url]");

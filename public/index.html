@@ -12,6 +12,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="customer.css" />
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   </head>
   <body>
     <button class="track" id="track" hidden></button>
@@ -226,12 +227,47 @@
           ×
         </button>
         <label
-          >Password<input
-            id="adminPass"
-            type="password"
-            autocomplete="current-password"
-            required
-        /></label>
+          >Password
+          <span class="admin-password-wrap">
+            <input
+              id="adminPass"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+            <button
+              class="admin-password-toggle"
+              id="toggleAdminPass"
+              type="button"
+              aria-label="Show password"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                />
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="2.75"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                />
+                <path
+                  class="eye-slash"
+                  d="M4 20 20 4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                />
+              </svg>
+            </button>
+          </span>
+        </label>
         <p class="err" id="adminErr" role="alert"></p>
         <button class="btn alt" id="adminSubmit" type="submit">Sign in</button>
       </form>
