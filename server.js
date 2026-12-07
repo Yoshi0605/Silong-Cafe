@@ -373,6 +373,7 @@ app.post(
           b.paymentMethod === "Cash" ? null : referenceNumber,
           b.paymentMethod === "Cash" ? null : receiptHash,
           b.paymentMethod !== "Cash" && b.ocrVerified === true ? 1 : 0,
+          total,
           now,
           now,
         ],

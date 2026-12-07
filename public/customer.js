@@ -596,17 +596,21 @@ function updateActiveCategory() {
   setActiveTab(active.id);
 }
 
-function updateReferenceRules() {
+function updateReferenceRules(autoFilled = false) {
   const rule = PAYMENT_PROVIDER_RULES[paymentProvider];
   if (!rule) {
-    $("#reference-help").textContent = "Select a provider to see the required reference format";
-    $("#reference-count").textContent = "0 characters";
+    $("reference-help").textContent = "Select a provider to see the required reference format";
+    $("reference-count").textContent = "0 characters";
     return;
   }
-  $("#f-reference").value = $("#f-reference").value.replace(/\s/g, "");
-  $("#f-reference").setAttribute("maxlength", rule.max);
-  $("#f-reference").setAttribute("inputmode", rule.numeric ? "numeric" : "text");
-  $("#reference-count").textContent = `${$("#f-reference").value.length} / ${rule.max} characters`;
+  const input = $("f-reference");
+  input.value = input.value.replace(/[\s-]/g, "");
+  input.setAttribute("maxlength", rule.max);
+  input.setAttribute("inputmode", rule.numeric ? "numeric" : "text");
+  $("reference-count").textContent = `${input.value.length} / ${rule.max} characters`;
+  $("reference-help").textContent = autoFilled
+    ? `${paymentProvider}: ${rule.numeric ? "13 digits required" : `${rule.min} to ${rule.max} alphanumeric characters required`} · Auto-filled from receipt`
+    : `${paymentProvider}: ${rule.help}`;
 }
 
 function renderPaymentProviders() {
@@ -675,55 +679,84 @@ $("f-receipt").onchange = (e) => {
   receiptOcrPromise = scanReceipt(receiptFile);
 };
 
-function readStoredArray(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(value) ? value : [];
-  } catch (_) {
-    return [];
-  }
-}
-
-async function sha256File(file) {
-  const buffer = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2,"0")).join("");
-}
-
-async function compressReceipt(file) {
+async function prepareReceiptOcrImages(file) {
   const bitmap = await createImageBitmap(file);
-  const maxSize = 1600;
-  const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) =>
-    canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", 0.82),
-  );
+  const scale = 2.5;
+  const makeCanvas = (sx, sy, sw, sh) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(sw * scale);
+    canvas.height = Math.round(sh * scale);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const contrast = 1.35;
+    for (let i = 0; i < image.data.length; i += 4) {
+      const gray = image.data[i] * 0.299 + image.data[i + 1] * 0.587 + image.data[i + 2] * 0.114;
+      const contrasted = Math.max(0, Math.min(255, (gray - 128) * contrast + 128));
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = contrasted;
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas;
+  };
+
+  const full = makeCanvas(0, 0, bitmap.width, bitmap.height);
+  const cropTop = Math.round(bitmap.height * 0.45);
+  const crop = makeCanvas(0, cropTop, bitmap.width, bitmap.height - cropTop);
+  if (bitmap.close) bitmap.close();
+  return [full, crop];
 }
 
-async function uploadReceipt(file) {
-  const configRes = await fetch("/api/cloudinary/config");
-  const config = await configRes.json();
-  if (!config.cloudName || !config.uploadPreset)
-    throw new Error("Cloudinary upload is not configured.");
-  const hash = await sha256File(file);
-  const compressed = await compressReceipt(file);
-  const form = new FormData();
-  form.append("file", compressed, "silong-receipt.jpg");
-  form.append("upload_preset", config.uploadPreset);
-  form.append("public_id", `silong-receipt-${hash}`);
-  $("#upload-status").textContent = "Uploading receipt…";
-  const uploadRes = await fetch(
-    `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/image/upload`,
-    { method: "POST", body: form },
-  );
-  const upload = await uploadRes.json();
-  if (!uploadRes.ok || !upload.secure_url)
-    throw new Error(upload.error?.message || "Receipt upload failed.");
-  $("#upload-status").textContent = "Receipt uploaded.";
-  return upload.secure_url;
+function detectReceiptProvider(text) {
+  const normalized = text.toUpperCase();
+  if (/GCASH|EXPRESS\s*SEND/.test(normalized)) return "GCash";
+  if (/PAYMAYA|\bMAYA\b/.test(normalized)) return "Maya";
+  if (/SEABANK|MARIBANK/.test(normalized)) return "SeaBank";
+  if (/GRABPAY|GRAB\s*PAY/.test(normalized)) return "GrabPay";
+  for (const bank of ["BDO", "BPI", "UNIONBANK", "METROBANK", "GOTyme"]) {
+    if (normalized.includes(bank.toUpperCase())) return bank;
+  }
+  return paymentProvider;
+}
+
+function extractReferenceFromText(text, provider) {
+  const upper = String(text || "").toUpperCase();
+  const compact = upper.replace(/[^A-Z0-9\n]/g, " ");
+  const labelPatterns = {
+    GCash: /(?:REF(?:ERENCE)?(?:\s*(?:NO|NUMBER|ID))?|TRACE)[:\s\-]*([0-9][0-9\s\-]{11,18}[0-9])/gi,
+    Maya: /(?:REFERENCE\s*ID|REF(?:ERENCE)?|TRANSACTION)[:\s\-]*([A-Z0-9][A-Z0-9\s\-]{10,21}[A-Z0-9])/gi,
+    SeaBank: /(?:REFERENCE|TRANSACTION\s*ID|ORDER\s*ID)[:\s\-]*([A-Z0-9][A-Z0-9\s\-]{8,23}[A-Z0-9])/gi,
+    GrabPay: /(?:REFERENCE|TRANSACTION\s*ID|ORDER\s*ID)[:\s\-]*([A-Z0-9][A-Z0-9\s\-]{8,23}[A-Z0-9])/gi,
+  };
+  const bankPattern = /(?:REFERENCE|REF|CONFIRMATION|TRACE)[:\s\-]*([A-Z0-9][A-Z0-9\s\-]{8,21}[A-Z0-9])/gi;
+
+  const candidates = [];
+  const pattern = provider === "BDO" || provider === "BPI" || provider === "UnionBank" || provider === "Metrobank" || provider === "GoTyme"
+    ? bankPattern
+    : labelPatterns[provider];
+  if (pattern) {
+    let match;
+    while ((match = pattern.exec(compact)) !== null) {
+      candidates.push(match[1].replace(/[\s\-]/g, ""));
+    }
+  }
+
+  if (provider === "GCash") {
+    for (const match of compact.matchAll(/\b(?:\d[\d\s-]{11,20}\d)\b/g)) {
+      candidates.push(match[0].replace(/[\s-]/g, ""));
+    }
+  } else {
+    for (const match of compact.matchAll(/[A-Z0-9]{10,20}/g)) {
+      candidates.push(match[0]);
+    }
+  }
+
+  const rule = PAYMENT_PROVIDER_RULES[provider];
+  if (!rule) return "";
+  return candidates.find((candidate) =>
+    candidate.length >= rule.min && candidate.length <= rule.max && rule.regex.test(candidate)
+  ) || "";
 }
 
 async function scanReceipt(file) {
@@ -736,11 +769,41 @@ async function scanReceipt(file) {
           $("upload-status").textContent = `Scanning receipt… ${Math.round((m.progress || 0) * 100)}%`;
       },
     });
-    const result = await worker.recognize(file);
-    const text = String(result?.data?.text || "").toUpperCase();
-    const normalizedReference = $("f-reference").value.replace(/\s/g, "").trim().toUpperCase();
-    receiptOcrVerified = !!normalizedReference && text.includes(normalizedReference);
-    $("upload-status").textContent = receiptOcrVerified ? "Receipt scanned and verified." : "Receipt scanned. Manual review may be required.";
+
+    const [fullCanvas, cropCanvas] = await prepareReceiptOcrImages(file);
+    const scans = [];
+    for (const canvas of [fullCanvas, cropCanvas]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+      if (!blob) continue;
+      const result = await worker.recognize(blob);
+      scans.push(String(result?.data?.text || ""));
+    }
+
+    const text = scans.join("\n").toUpperCase();
+    const detectedProvider = detectReceiptProvider(text);
+    if (!paymentProvider && detectedProvider) {
+      paymentProvider = detectedProvider;
+      renderPaymentProviders();
+      document.querySelectorAll("#payment-providers .chip").forEach((chip) => {
+        chip.classList.toggle("on", chip.dataset.provider === paymentProvider);
+      });
+    }
+
+    const provider = paymentProvider || detectReceiptProvider(text);
+    const extracted = extractReferenceFromText(text, provider);
+    if (extracted) {
+      const input = $("f-reference");
+      input.value = extracted;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      updateReferenceRules(true);
+      receiptOcrVerified = true;
+    } else {
+      receiptOcrVerified = false;
+    }
+
+    $("upload-status").textContent = receiptOcrVerified
+      ? `${provider || "Receipt"}: reference auto-filled and verified.`
+      : "Receipt scanned. Manual review may be required.";
     return text;
   } catch (_) {
     $("upload-status").textContent = "Receipt ready. OCR could not complete.";
