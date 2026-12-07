@@ -861,6 +861,8 @@ footer .script {
   border-radius: 0.4rem;
   background: transparent;
   color: #7a5c48;
+  z-index: 2;
+  pointer-events: auto;
 }
 .admin-password-toggle svg { width: 1.25rem; height: 1.25rem; }
 .admin-password-toggle[aria-pressed="false"] .eye-slash { display: none; }

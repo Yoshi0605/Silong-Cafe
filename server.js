@@ -7,8 +7,7 @@ const crypto = require("crypto");
 const menu = require("./menu");
 
 const PORT = process.env.PORT || 3000;
-const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || "silong123").trim();
-const ADMIN_USERNAME = String(process.env.ADMIN_USERNAME || "admin").trim();
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || "").trim();
 const DB_NAME = process.env.DB_NAME || "silong_cafe";
 const DB_HOST = process.env.DB_HOST || "localhost";
 const sslEnabled =
@@ -185,12 +184,7 @@ function auth(req, res, next) {
 app.post("/api/admin/login", (req, res) => {
   try {
     const password = String(req.body?.password || "").trim();
-    const username = req.body?.username == null
-      ? ""
-      : String(req.body.username).trim();
 
-    if (username && username !== ADMIN_USERNAME)
-      return res.status(401).json({ error: "Invalid username" });
     if (password !== ADMIN_PASSWORD)
       return res.status(401).json({ error: "Invalid password" });
 
@@ -866,12 +860,21 @@ async function ensureAuditSchema() {
     [DB_NAME],
   );
   const names = new Set(columns.map((row) => row.COLUMN_NAME));
-  if (!names.has("receipt_hash"))
-    await pool.query("ALTER TABLE orders ADD COLUMN receipt_hash VARCHAR(64) NULL AFTER reference_number");
-  if (!names.has("ocr_verified"))
-    await pool.query("ALTER TABLE orders ADD COLUMN ocr_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER receipt_hash");
-  if (!names.has("cancel_reason"))
-    await pool.query("ALTER TABLE orders ADD COLUMN cancel_reason VARCHAR(255) NULL AFTER ocr_verified");
+  const missing = new Map([
+    ["payment_provider", "ALTER TABLE orders ADD COLUMN payment_provider VARCHAR(30) NULL AFTER payment_method"],
+    ["receipt_url", "ALTER TABLE orders ADD COLUMN receipt_url VARCHAR(1024) NULL AFTER payment_provider"],
+    ["reference_number", "ALTER TABLE orders ADD COLUMN reference_number VARCHAR(100) NULL AFTER receipt_url"],
+    ["receipt_hash", "ALTER TABLE orders ADD COLUMN receipt_hash VARCHAR(64) NULL AFTER reference_number"],
+    ["ocr_verified", "ALTER TABLE orders ADD COLUMN ocr_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER receipt_hash"],
+    ["cancel_reason", "ALTER TABLE orders ADD COLUMN cancel_reason VARCHAR(255) NULL AFTER ocr_verified"],
+  ]);
+  for (const [name, sql] of missing) {
+    if (!names.has(name)) {
+      console.error(`Missing TiDB column: orders.${name}`);
+      console.error(`Run in TiDB Cloud: ${sql};`);
+      await pool.query(sql);
+    }
+  }
 
   const [indexes] = await pool.query(
     "SHOW INDEX FROM orders WHERE Key_name='uq_reference_number'",

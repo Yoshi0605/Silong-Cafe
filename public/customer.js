@@ -358,11 +358,11 @@ $("#place").onclick = async () => {
     notes: $("f-notes").value,
     items: cart,
     paymentMethod,
-    paymentProvider,
-    referenceNumber,
-    receiptUrl: "",
-    receiptHash: "",
-    ocrVerified: false,
+    paymentProvider: paymentMethod === "Cash" ? null : paymentProvider,
+    referenceNumber: paymentMethod === "Cash" ? null : referenceNumber,
+    receiptUrl: paymentMethod === "Cash" ? null : "",
+    receiptHash: paymentMethod === "Cash" ? null : "",
+    ocrVerified: paymentMethod === "Cash" ? false : false,
   };
   try {
     if (paymentMethod !== "Cash") {
@@ -410,7 +410,7 @@ $("#place").onclick = async () => {
     clearTimeout(poll.t);
     poll.t = setTimeout(() => poll(false), 500);
   } catch (e) {
-    $("err").textContent = (e.message || "Could not place your order.") + " Please try again.";
+    $("err").textContent = e.message || "Could not place your order. Please try again.";
   } finally {
     placeButton.disabled = false;
     placeButton.textContent = "Place order";
@@ -483,10 +483,13 @@ $("#track").onclick = () => $("#doneDlg").showModal();
 
 /* ---------- admin sign in ---------- */
 $("#adminSignin").onclick = () => {
-  $("#adminErr").textContent = "";
-  $("#adminPass").value = "";
+  $("adminErr").textContent = "";
+  $("adminPass").value = "";
+  $("adminPass").type = "password";
+  $("toggleAdminPass").setAttribute("aria-pressed", "false");
+  $("toggleAdminPass").setAttribute("aria-label", "Show password");
   $("#adminDlg").showModal();
-  $("#adminPass").focus();
+  $("adminPass").focus();
 };
 $("#closeAdmin").onclick = () => $("#adminDlg").close();
 $("#adminForm").onsubmit = async (e) => {
@@ -509,6 +512,16 @@ $("#adminForm").onsubmit = async (e) => {
   }
   $("adminSubmit").disabled = false;
   $("adminSubmit").textContent = "Sign in";
+};
+
+$("toggleAdminPass").onclick = () => {
+  const input = $("adminPass");
+  const button = $("toggleAdminPass");
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  button.setAttribute("aria-pressed", show ? "true" : "false");
+  button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  input.focus();
 };
 
 /* ---------- start ---------- */
