@@ -35,18 +35,24 @@ const conn = {
 let pool;
 let initPromise;
 
-async function initDb() {
-  const skipInit =
-    String(process.env.DB_SKIP_INIT || "false").toLowerCase() === "true" ||
+function shouldSkipSchemaInit() {
+  return String(process.env.DB_SKIP_INIT || "false").toLowerCase() === "true" ||
     process.env.NODE_ENV === "production" ||
     !!process.env.VERCEL;
+}
+
+async function initDb() {
+  const skipInit = shouldSkipSchemaInit();
 
   if (skipInit) {
     pool = mysql.createPool({
       ...conn,
       database: DB_NAME,
       timezone: "Z",
-      connectionLimit: 10,
+      connectTimeout: 20000,
+      waitForConnections: true,
+      connectionLimit: 5,
+      enableKeepAlive: true,
     });
     await ensureMenuSchema();
     await syncMenuSeed();
@@ -65,7 +71,10 @@ async function initDb() {
     ...conn,
     database: DB_NAME,
     timezone: "Z",
-    connectionLimit: 10,
+    connectTimeout: 20000,
+    waitForConnections: true,
+    connectionLimit: 5,
+    enableKeepAlive: true,
   });
   const ddl = fs
     .readFileSync(path.join(__dirname, "schema.sql"), "utf8")
@@ -696,6 +705,7 @@ async function refreshLiveMenu() {
 }
 
 async function ensureMenuSchema() {
+  if (shouldSkipSchemaInit()) return;
   const [tableRows] = await pool.query(
     "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME IN ('menu_categories','menu_items','menu_variants','menu_addons')",
     [DB_NAME],
@@ -860,6 +870,7 @@ app.delete("/api/admin/menu/addons/:name", auth, wrap(async(req,res)=>{
 }));
 
 async function ensureAuditSchema() {
+  if (shouldSkipSchemaInit()) return;
   const [columns] = await pool.query(
     "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='orders'",
     [DB_NAME],
