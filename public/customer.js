@@ -7,6 +7,16 @@ const $ = (s) => {
   }
   return document.getElementById(s);
 };
+
+function readStoredArray(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch (_) {
+    return [];
+  }
+}
+
 const peso = (n) => "₱" + n;
 const ICON = {
   espresso: "☕",
