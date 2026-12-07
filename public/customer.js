@@ -585,6 +585,11 @@ if (adminPassInput && toggleAdminPassButton) {
   drawBar();
   hours();
   setInterval(hours, 60000);
+  if (new URLSearchParams(window.location.search).get("admin") === "1") {
+    $("adminErr").textContent = "";
+    $("adminDlg").showModal();
+    $("adminPass").focus();
+  }
   poll();
 
   cart = cart.filter((line) => {

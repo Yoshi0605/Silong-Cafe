@@ -45,16 +45,7 @@ async function initDb() {
   const skipInit = shouldSkipSchemaInit();
 
   if (skipInit) {
-    pool = mysql.createPool({
-      ...conn,
-      database: DB_NAME,
-      timezone: "Z",
-      connectTimeout: 20000,
-      waitForConnections: true,
-      connectionLimit: 3,
-      queueLimit: 0,
-      enableKeepAlive: true,
-    });
+    pool = createServerlessPool();
     await refreshLiveMenu();
     return;
   }
@@ -66,16 +57,8 @@ async function initDb() {
     );
     await boot.end();
   }
-  pool = mysql.createPool({
-    ...conn,
-    database: DB_NAME,
-    timezone: "Z",
-    connectTimeout: 20000,
-    waitForConnections: true,
-    connectionLimit: 3,
-    queueLimit: 0,
-    enableKeepAlive: true,
-  });
+
+  pool = createServerlessPool();
   const ddl = fs
     .readFileSync(path.join(__dirname, "schema.sql"), "utf8")
     .replace(/^--.*$/gm, "");
@@ -185,6 +168,7 @@ function auth(req, res, next) {
   );
   if (cookie && verifyAdminToken(decodeURIComponent(cookie[1]))) return next();
   if (req.accepts(["html", "json"]) === "html") {
+    if (req.path === "/kitchen") return res.redirect("/?admin=1");
     return res.status(401).send("Login required");
   }
   return res.status(401).json({ error: "Login required" });
@@ -439,9 +423,11 @@ app.get(
       ]),
     );
     if (orders.length) {
+      const orderIds = orders.map((o) => o.id);
+      const placeholders = orderIds.map(() => "?").join(",");
       const [rows] = await pool.query(
-        "SELECT order_id, name, variant, addons, qty, unit_price FROM order_items WHERE order_id IN (?) ORDER BY id",
-        [orders.map((o) => o.id)],
+        `SELECT order_id, name, variant, addons, qty, unit_price FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`,
+        orderIds,
       );
       rows.forEach((r) => byId.get(r.order_id).items.push(r));
     }
@@ -511,10 +497,15 @@ app.get(
     );
 
     const itemRows = orderRows.length
-      ? await pool.query(
-          "SELECT order_id, name, variant, addons, qty, unit_price FROM order_items WHERE order_id IN (?) ORDER BY id",
-          [orderRows.map((order) => order.id)],
-        ).then((result) => result[0])
+      ? await (async () => {
+          const orderIds = orderRows.map((order) => order.id);
+          const placeholders = orderIds.map(() => "?").join(",");
+          const [rows] = await pool.query(
+            `SELECT order_id, name, variant, addons, qty, unit_price FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id`,
+            orderIds,
+          );
+          return rows;
+        })()
       : [];
     const itemsByOrder = new Map();
     for (const row of itemRows) {
@@ -948,3 +939,21 @@ app.get("/api/admin/audit", auth, wrap(async (req, res) => {
   );
   res.json(rows);
 }));
+
+function createServerlessPool() {
+  if (!globalThis._silongPool) {
+    globalThis._silongPool = mysql.createPool({
+      ...conn,
+      database: DB_NAME,
+      timezone: "Z",
+      connectionLimit: 1,
+      maxIdle: 1,
+      idleTimeout: 10000,
+      queueLimit: 0,
+      connectTimeout: 20000,
+      waitForConnections: true,
+      enableKeepAlive: true,
+    });
+  }
+  return globalThis._silongPool;
+}

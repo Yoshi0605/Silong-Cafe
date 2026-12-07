@@ -197,9 +197,10 @@ async function load() {
   loadInFlight = (async () => {
     if (!demo) {
       try {
-        const r = await fetch(API);
+        const r = await fetch(API, { credentials: "include" });
         if (r.status === 401) {
           $("mode").textContent = "Login required";
+          window.location.href = "/?admin=1";
           return;
         }
         if (!r.ok) throw 0;
@@ -222,6 +223,27 @@ async function load() {
 let pendingCancelId = null;
 let pendingCancelReason = "";
 
+async function updateStatusWithRetry(id, status, cancelReason) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(`${API}/${id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cancelReason ? { status, cancelReason } : { status }),
+      });
+      if (r.status === 401) {
+        window.location.href = "/?admin=1";
+        return null;
+      }
+      if (r.ok) return r;
+      if (r.status < 500 && r.status !== 429) return r;
+    } catch (_) {}
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+  return null;
+}
+
 async function setStatus(id, status) {
   const o = data.find((x) => x.id == id);
   if (!o || o.status === status) return;
@@ -238,13 +260,14 @@ async function setStatus(id, status) {
   draw(); // optimistic update
   if (demo) return;
   try {
-    const r = await fetch(`${API}/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (!r.ok) throw 0;
-    loadSales();
+    const r = await updateStatusWithRetry(id, status);
+    if (!r) {
+      o.status = prev;
+      draw();
+      toast("Could not update the order. Check the connection.");
+    } else {
+      loadSales();
+    }
   } catch (e) {
     o.status = prev;
     draw();
@@ -405,10 +428,14 @@ const tick = () => {
 };
 tick();
 setInterval(tick, 15000);
-load();
-setInterval(load, 6000);
-loadSales();
-setInterval(loadSales, 60000);
+
+async function pollAdminDashboard() {
+  await load();
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await loadSales();
+  setTimeout(pollAdminDashboard, 6000);
+}
+pollAdminDashboard();
 
 /* ---------- receipt dialog ---------- */
 function openReceipt(url) {
@@ -460,7 +487,11 @@ $("sales-date").onchange = null;
 async function loadSales() {
   const date = $("sales-date").value || manilaDate();
   try {
-    const r = await fetch(`/api/admin/sales?date=${encodeURIComponent(date)}`);
+    const r = await fetch(`/api/admin/sales?date=${encodeURIComponent(date)}`, { credentials: "include" });
+    if (r.status === 401) {
+      window.location.href = "/?admin=1";
+      return;
+    }
     if (!r.ok) throw 0;
     const s = await r.json();
     $("s-n").textContent = s.orderCount;
