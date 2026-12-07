@@ -285,8 +285,8 @@ function drawCart() {
           (
             l,
             i,
-          ) => `<div class="line"><div><b>${l.name}</b><small>${l.variant}${l.addons.length ? " + " + l.addons.join(", ") : ""}</small></div>
-    <div class="step"><button type="button" data-i="${i}" data-d="-1" aria-label="Less">−</button><span>${l.qty}</span><button type="button" data-i="${i}" data-d="1" aria-label="More">+</button></div><b>${peso(unit(l) * l.qty)}</b></div>`,
+          ) => `<div class="line"><div class="line-name"><b>${l.name}</b><small>${l.variant}${l.addons.length ? " + " + l.addons.join(", ") : ""}</small></div>
+    <div class="step"><button type="button" data-i="${i}" data-d="-1" aria-label="Less">−</button><span>${l.qty}</span><button type="button" data-i="${i}" data-d="1" aria-label="More">+</button></div><b class="line-price">${peso(unit(l) * l.qty)}</b></div>`,
         )
         .join("")
     : '<p class="muted">Nothing here yet. Pick a drink from the menu.</p>';
@@ -497,12 +497,12 @@ $("#adminForm").onsubmit = async (e) => {
   try {
     const r = await fetch("/api/admin/login", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: $("#adminPass").value.trim() }),
+      body: JSON.stringify({ password: $("adminPass").value.trim() }),
     });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "Sign-in failed.");
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || (r.status >= 500 ? "Server error" : "Sign-in failed."));
     window.location.href = "/kitchen";
   } catch (e) {
     $("#adminErr").textContent = e.message;

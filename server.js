@@ -7,7 +7,8 @@ const crypto = require("crypto");
 const menu = require("./menu");
 
 const PORT = process.env.PORT || 3000;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "silong123";
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || "silong123").trim();
+const ADMIN_USERNAME = String(process.env.ADMIN_USERNAME || "admin").trim();
 const DB_NAME = process.env.DB_NAME || "silong_cafe";
 const DB_HOST = process.env.DB_HOST || "localhost";
 const sslEnabled =
@@ -182,23 +183,39 @@ function auth(req, res, next) {
 }
 
 app.post("/api/admin/login", (req, res) => {
-  const password = String(req.body?.password || "");
-  if (password !== ADMIN_PASSWORD)
-    return res.status(401).json({ error: "Incorrect admin password." });
+  try {
+    const password = String(req.body?.password || "").trim();
+    const username = req.body?.username == null
+      ? ""
+      : String(req.body.username).trim();
 
-  const secure = process.env.NODE_ENV === "production" || !!process.env.VERCEL;
-  res.setHeader(
-    "Set-Cookie",
-    `silong_admin=${signAdminToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure ? "; Secure" : ""}`,
-  );
-  res.json({ ok: true });
+    if (username && username !== ADMIN_USERNAME)
+      return res.status(401).json({ error: "Invalid username" });
+    if (password !== ADMIN_PASSWORD)
+      return res.status(401).json({ error: "Invalid password" });
+
+    const forwardedProto = String(req.headers["x-forwarded-proto"] || "")
+      .split(",")[0]
+      .trim();
+    const secure = !!process.env.VERCEL || forwardedProto === "https" || req.secure;
+    res.setHeader(
+      "Set-Cookie",
+      `silong_admin=${signAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800${secure ? "; Secure" : ""}`,
+    );
+    res.json({ ok: true });
+  } catch (_) {
+    res.status(500).json({ error: "Server error" });
+  }
 });
 
 app.post("/api/admin/logout", (req, res) => {
-  const secure = process.env.NODE_ENV === "production" || !!process.env.VERCEL;
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim();
+  const secure = !!process.env.VERCEL || forwardedProto === "https" || req.secure;
   res.setHeader(
     "Set-Cookie",
-    `silong_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? "; Secure" : ""}`,
+    `silong_admin=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? "; Secure" : ""}`,
   );
   res.json({ ok: true });
 });
@@ -784,7 +801,7 @@ app.patch("/api/admin/menu/items/:id", auth, wrap(async (req, res) => {
       if (variant.id) {
         await pool.query("UPDATE menu_variants SET name=?,price=?,is_available=? WHERE id=? AND item_id=?", [name, Math.max(0,+variant.price||0), variant.is_available?1:0, +variant.id, id]);
       } else {
-        await pool.query("INSERT INTO menu_variants (item_id,name,price,is_available) VALUES (?,?,?,?)", [id,name,Math.max(0,+variant.price||0),variant.is_available?1:0]);
+        await pool.query("INSERT INTO menu_variants (item_id,name,price,is_available) VALUES (?,?,?,1)", [id,name,Math.max(0,+variant.price||0),variant.is_available?1:0]);
       }
     }
   }
