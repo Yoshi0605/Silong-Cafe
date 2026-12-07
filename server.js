@@ -51,11 +51,10 @@ async function initDb() {
       timezone: "Z",
       connectTimeout: 20000,
       waitForConnections: true,
-      connectionLimit: 5,
+      connectionLimit: 3,
+      queueLimit: 0,
       enableKeepAlive: true,
     });
-    await ensureMenuSchema();
-    await syncMenuSeed();
     await refreshLiveMenu();
     return;
   }
@@ -73,7 +72,8 @@ async function initDb() {
     timezone: "Z",
     connectTimeout: 20000,
     waitForConnections: true,
-    connectionLimit: 5,
+    connectionLimit: 3,
+    queueLimit: 0,
     enableKeepAlive: true,
   });
   const ddl = fs
@@ -592,6 +592,7 @@ module.exports = app;
 let liveMenu = null;
 
 async function syncMenuSeed() {
+  if (shouldSkipSchemaInit()) return;
   for (let sort = 0; sort < menu.categories.length; sort++) {
     const category = menu.categories[sort];
     await pool.query(
