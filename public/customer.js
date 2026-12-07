@@ -17,6 +17,26 @@ function readStoredArray(key) {
   }
 }
 
+function writeStoredArray(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(Array.isArray(value) ? value : []));
+  } catch (_) {}
+}
+
+function readStoredString(key) {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function writeStoredString(key, value) {
+  try {
+    localStorage.setItem(key, String(value ?? ""));
+  } catch (_) {}
+}
+
 const peso = (n) => "₱" + n;
 const ICON = {
   espresso: "☕",
