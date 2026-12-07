@@ -429,13 +429,26 @@ const tick = () => {
 tick();
 setInterval(tick, 15000);
 
+let adminPollFailures = 0;
 async function pollAdminDashboard() {
+  let failed = false;
   await load();
-  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   await loadSales();
-  setTimeout(pollAdminDashboard, 6000);
+  if ($("mode").textContent.includes("Offline") || $("mode").textContent.includes("Login required")) {
+    failed = true;
+  }
+  adminPollFailures = failed ? adminPollFailures + 1 : 0;
+  if (adminPollFailures >= 3) $("mode").textContent = "○ Offline, retrying…";
+  setTimeout(pollAdminDashboard, 5000);
 }
 pollAdminDashboard();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    clearTimeout(window._adminVisibilityPoll);
+    window._adminVisibilityPoll = setTimeout(pollAdminDashboard, 100);
+  }
+});
 
 /* ---------- receipt dialog ---------- */
 function openReceipt(url) {

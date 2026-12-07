@@ -513,7 +513,7 @@ async function poll(show) {
     }
   } catch (e) {}
   clearTimeout(poll.t);
-  poll.t = setTimeout(poll, 4000);
+  poll.t = setTimeout(poll, 5000);
 }
 $("#track").onclick = () => $("#doneDlg").showModal();
 
@@ -591,6 +591,20 @@ if (adminPassInput && toggleAdminPassButton) {
     $("adminPass").focus();
   }
   poll();
+  setInterval(async () => {
+    try {
+      const r = await fetch("/api/menu", { cache: "no-store", credentials: "same-origin" });
+      if (!r.ok) return;
+      M = await r.json();
+      renderMenu();
+      drawBar();
+      cart = cart.filter((line) => {
+        const item = find(line.name);
+        return !!item && item.p.some((option) => option[0] === line.variant);
+      });
+      save();
+    } catch (_) {}
+  }, 8000);
 
   cart = cart.filter((line) => {
     const item = find(line.name);
@@ -848,4 +862,21 @@ async function scanReceipt(file) {
       try { await worker.terminate(); } catch (_) {}
     }
   }
+}
+
+async function sha256File(file) {
+  try {
+    if (window.crypto?.subtle && file?.arrayBuffer) {
+      const buffer = await file.arrayBuffer();
+      const digest = await window.crypto.subtle.digest("SHA-256", buffer);
+      return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    }
+  } catch (_) {}
+  const text = `${file?.name || "receipt"}:${file?.size || 0}:${file?.lastModified || 0}`;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0") + "0000000000000000000000000000000000000000";
 }

@@ -133,6 +133,12 @@ const wrap = (fn) => async (req, res) => {
 
 const app = express();
 app.use(express.json({ limit: "50kb" }));
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
+  next();
+});
 
 function signAdminToken() {
   const payload = `admin:${Date.now()}`;
@@ -556,6 +562,18 @@ app.get("/kitchen", auth, (_, res) =>
 app.get("/healthz", (_, res) => res.send("ok"));
 app.use(express.static(path.join(__dirname, "public")));
 
+/* ---- error handler ---- */
+app.use((err, req, res, next) => {
+  console.error("Unhandled request error:", err);
+  if (res.headersSent) return next(err);
+  const status = Number(err.status) || 500;
+  res.status(status).json({
+    error: status >= 400 && status < 500
+      ? err.message || "Request error"
+      : "Server error",
+  });
+});
+
 if (require.main === module) {
   ensureDb()
     .then(() =>
@@ -953,7 +971,24 @@ function createServerlessPool() {
       connectTimeout: 20000,
       waitForConnections: true,
       enableKeepAlive: true,
+      keepAliveInitialDelay: 10000,
     });
   }
   return globalThis._silongPool;
+}
+
+async function queryWithRetry(sql, params = []) {
+  const transientCodes = new Set(["ECONNRESET", "PROTOCOL_CONNECTION_LOST", "ETIMEDOUT", "EPIPE"]);
+  try {
+    return await pool.query(sql, params);
+  } catch (error) {
+    if (!transientCodes.has(error.code)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (globalThis._silongPool?.end) {
+      try { await globalThis._silongPool.end(); } catch (_) {}
+    }
+    globalThis._silongPool = undefined;
+    pool = createServerlessPool();
+    return await pool.query(sql, params);
+  }
 }
