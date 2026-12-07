@@ -1,6 +1,12 @@
 // Silong Café customer page. Talks to the Node/MySQL backend: GET /api/menu, POST /api/orders, GET /api/orders/:id
 /* ---------- state & helpers ---------- */
-const $ = (s) => document.querySelector(s);
+const $ = (s) => {
+  if (typeof s !== "string") return null;
+  if (s.startsWith("#") || s.startsWith(".") || s.includes(" ")) {
+    return document.querySelector(s);
+  }
+  return document.getElementById(s);
+};
 const peso = (n) => "₱" + n;
 const ICON = {
   espresso: "☕",
@@ -514,15 +520,18 @@ $("#adminForm").onsubmit = async (e) => {
   $("adminSubmit").textContent = "Sign in";
 };
 
-$("toggleAdminPass").onclick = () => {
-  const input = $("adminPass");
-  const button = $("toggleAdminPass");
-  const show = input.type === "password";
-  input.type = show ? "text" : "password";
-  button.setAttribute("aria-pressed", show ? "true" : "false");
-  button.setAttribute("aria-label", show ? "Hide password" : "Show password");
-  input.focus();
-};
+const adminPassInput = $("adminPass");
+const toggleAdminPassButton = $("toggleAdminPass");
+if (adminPassInput && toggleAdminPassButton) {
+  toggleAdminPassButton.type = "button";
+  toggleAdminPassButton.onclick = () => {
+    const show = adminPassInput.type === "password";
+    adminPassInput.type = show ? "text" : "password";
+    toggleAdminPassButton.setAttribute("aria-pressed", show ? "true" : "false");
+    toggleAdminPassButton.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    adminPassInput.focus();
+  };
+}
 
 /* ---------- start ---------- */
 (async function init() {
