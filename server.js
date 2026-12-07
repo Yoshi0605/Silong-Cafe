@@ -378,9 +378,13 @@ app.post(
           now,
         ],
       );
+      const itemRows = lines.map((line) => [r.insertId, ...line]);
+      const itemPlaceholders = itemRows
+        .map(() => "(?,?,?,?,?,?)")
+        .join(",");
       await c.query(
-        "INSERT INTO order_items (order_id, name, variant, addons, qty, unit_price) VALUES ?",
-        [lines.map((l) => [r.insertId, ...l])],
+        `INSERT INTO order_items (order_id, name, variant, addons, qty, unit_price) VALUES ${itemPlaceholders}`,
+        itemRows.flat(),
       );
       await c.commit();
       res.status(201).json({ id: r.insertId, order_no: orderNo, total });
