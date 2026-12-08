@@ -4,6 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Silong Café — Order</title>
+    <meta
+      name="description"
+      content="Order handcrafted espresso, signature lattes, matcha, frappes, and refreshers from Silong Café — Kanlungan mula sa pagod."
+    />
     <meta name="theme-color" content="#243326" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,7 +15,7 @@
       href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Kaushan+Script&family=Lora:wght@400;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="customer.css" />
+    <link rel="stylesheet" href="customer.css?v=20261208f" />
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   </head>
   <body>
@@ -44,6 +48,11 @@
       </div>
     </header>
     <div class="wrap">
+      <div class="customer-guide" aria-label="How ordering works">
+        <span><b>1.</b> Pick &amp; customize a drink</span>
+        <span><b>2.</b> Review your order tray</span>
+        <span><b>3.</b> Track live until Ready</span>
+      </div>
       <section class="quick" aria-labelledby="qt">
         <header class="quick-head">
           <div>
@@ -102,10 +111,16 @@
         ★ Best seller · ♛ Barista’s choice · Signature: recipes made only at
         Silong Café
       </p>
+      <p class="footer-info">
+        Dine-in · Takeout · Pickup · Cash, E-Wallet &amp; Bank Transfer accepted
+      </p>
       <button class="admin-signin" id="adminSignin" type="button">
         Sign in to Admin
       </button>
     </footer>
+    <button class="back-top" id="backTop" type="button" hidden aria-label="Back to top">
+      ↑ Top
+    </button>
     <button class="traybar" id="bar" aria-label="View your order">
       <span id="bc"></span><b id="bt"></b>
     </button>
@@ -123,10 +138,11 @@
         >
           ×
         </button>
+        <div class="closed-notice" id="closedNotice" hidden></div>
         <div id="lines"></div>
         <div class="total"><span>Total</span><span id="ct"></span></div>
         <label
-          >Your name<input id="f-name" maxlength="60" autocomplete="name"
+          >Your name<input id="f-name" maxlength="60" autocomplete="name" placeholder="Name for pickup / table"
         /></label>
         <label
           >Mobile number (optional)<input
@@ -134,6 +150,7 @@
             inputmode="tel"
             maxlength="20"
             autocomplete="tel"
+            placeholder="09XX XXX XXXX"
         /></label>
         <p class="lbl">How will you enjoy it?</p>
         <div class="chips" id="f-types">
@@ -142,7 +159,11 @@
           ><button class="chip" data-v="Pickup">🛍 Pickup</button>
         </div>
         <label id="tblWrap"
-          >Table number<input id="f-table" maxlength="10" inputmode="numeric"
+          >Table number<input
+            id="f-table"
+            maxlength="10"
+            inputmode="text"
+            placeholder="e.g. 4 or Counter"
         /></label>
         <label
           >Notes for the barista (optional)<textarea
@@ -162,13 +183,15 @@
           </button>
         </div>
         <div id="provider-payment" hidden>
+          <div class="payment-summary" id="payment-summary"></div>
           <p class="lbl" id="provider-label">Provider</p>
           <div class="chips payment-providers" id="payment-providers"></div>
           <label class="receipt-upload"
             ><span class="receipt-upload-heading"
               ><span class="receipt-upload-icon" aria-hidden="true">📷</span
               ><span>Receipt photo</span></span
-            ><span class="receipt-upload-help">Upload or take a screenshot</span
+            ><span class="receipt-upload-help"
+              >Upload or take a clear screenshot (max 15 MB)</span
             ><input
               id="f-receipt"
               type="file"
@@ -176,16 +199,26 @@
               capture="environment"
               required
           /></label>
-          <img
-            id="receipt-preview"
-            class="receipt-preview"
-            alt="Receipt preview"
-            hidden
-          />
+          <div id="receipt-preview-wrap" class="receipt-preview-wrap" hidden>
+            <img
+              id="receipt-preview"
+              class="receipt-preview"
+              alt="Receipt preview"
+            />
+            <div id="receipt-preview-fallback" class="receipt-preview-fallback" hidden>
+              Preview unavailable for this image format, but your photo is attached.
+            </div>
+            <div class="receipt-preview-bar">
+              <span id="receipt-file-name"></span>
+              <button type="button" class="btn ghost receipt-clear-btn" id="clear-receipt">
+                Remove photo
+              </button>
+            </div>
+          </div>
           <label
             >Reference number<input
               id="f-reference"
-              maxlength="20"
+              maxlength="24"
               autocomplete="off"
               inputmode="text"
               placeholder="Enter payment reference"
@@ -211,13 +244,25 @@
         >
           ×
         </button>
-        <p class="muted">Salamat! Your order number is</p>
+        <div class="live-pill" id="d-live">
+          <span class="live-dot"></span><span>Live updates</span>
+        </div>
+        <p class="muted" id="d-kicker">Salamat! Your order number is</p>
         <div class="big" id="dn"></div>
         <p class="muted" id="dm"></p>
         <div class="steps" id="ds"></div>
-        <button class="btn ghost" type="button" onclick="doneDlg.close()">
-          Keep browsing
-        </button>
+        <div class="order-summary-card" id="d-items" hidden></div>
+        <div class="done-actions">
+          <button class="btn" id="notifyBtn" type="button" hidden>
+            🔔 Notify me when ready
+          </button>
+          <button class="btn ghost" id="printCustomerReceipt" type="button" hidden>
+            🧾 Print / Save Receipt
+          </button>
+          <button class="btn ghost" type="button" onclick="doneDlg.close()">
+            Keep browsing
+          </button>
+        </div>
       </div>
     </dialog>
     <dialog id="adminDlg">
@@ -272,6 +317,6 @@
         <button class="btn alt" id="adminSubmit" type="submit">Sign in</button>
       </form>
     </dialog>
-    <script src="customer.js?v=20261207"></script>
+    <script src="customer.js?v=20261208f"></script>
   </body>
 </html>

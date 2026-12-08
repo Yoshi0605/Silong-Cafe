@@ -21,6 +21,7 @@ const NEXT = {
 };
 const ICON = { "Dine-in": "🪑", Takeout: "🥤", Pickup: "🛍" };
 
+const COL_LABEL = Object.fromEntries(COLS);
 let data = [],
   seen = null,
   sound = true,
@@ -31,38 +32,121 @@ let data = [],
 let typeFilter = "",
   query = "";
 const fresh = new Set();
+const lateAlertedIds = new Set();
+const recentLocalMutations = new Map();
+let adminSse = null;
+let adminSseConnected = false;
+let adminServerless = false;
+let desktopAlertsOn = (() => {
+  try {
+    return localStorage.getItem("silongKitchenAlerts") === "1";
+  } catch (_) {
+    return false;
+  }
+})();
 let reportData = null;
 let calendarMonth = null;
 let activeSalesFilter = { type: "today", from: null, to: null };
 let auditRange = { from: manilaDate(), to: manilaDate(), preset:"today" };
 let auditCalendarMonth = null;
 let loadInFlight = null;
+let menuManagerData = null;
 
 /* ---------- helpers ---------- */
-function beep() {
+function setConnectionMode(state, label) {
+  const modeEl = $("mode");
+  if (!modeEl) return;
+  modeEl.textContent = label;
+  modeEl.className = state || "";
+}
+function markLocalMutation(id, status) {
+  recentLocalMutations.set(`${id}:${status}`, Date.now());
+}
+function wasRecentlyMutatedLocally(id, status) {
+  const key = `${id}:${status}`;
+  const at = recentLocalMutations.get(key);
+  if (!at) return false;
+  if (Date.now() - at < 4000) return true;
+  recentLocalMutations.delete(key);
+  return false;
+}
+function unlockKitchenAudio() {
+  try {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    ctx = ctx || new Ctor();
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  } catch (_) {}
+}
+["pointerdown", "keydown"].forEach((ev) =>
+  window.addEventListener(ev, unlockKitchenAudio, { once: true, passive: true }),
+);
+function beep(kind = "new") {
   if (!sound) return;
   try {
-    ctx = ctx || new AudioContext();
-    [880, 1175].forEach((f, i) => {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    ctx = ctx || new Ctor();
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const freqs = kind === "late" ? [659.25, 587.33] : [880, 1175];
+    freqs.forEach((f, i) => {
       const o = ctx.createOscillator(),
         g = ctx.createGain(),
         t = ctx.currentTime + i * 0.18;
       o.frequency.value = f;
       o.connect(g);
       g.connect(ctx.destination);
-      g.gain.setValueAtTime(0.2, t);
+      g.gain.setValueAtTime(kind === "late" ? 0.14 : 0.2, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
       o.start(t);
       o.stop(t + 0.3);
     });
   } catch (e) {}
 }
-function toast(msg) {
+function toast(msg, kind = "", orderId = null) {
   const t = document.createElement("div");
-  t.className = "toast";
+  t.className = "toast" + (kind ? " " + kind : "");
   t.textContent = msg;
+  if (orderId != null) {
+    t.dataset.orderId = String(orderId);
+    t.title = "Click to view order details";
+    t.onclick = () => {
+      openDetail(orderId);
+      t.remove();
+    };
+  }
   $("toasts").appendChild(t);
-  setTimeout(() => t.remove(), 5000);
+  setTimeout(() => t.remove(), kind === "warn" || kind === "new" ? 6500 : 4500);
+}
+function notifyKitchen(title, body, orderId = null) {
+  try {
+    if (
+      desktopAlertsOn &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      const n = new Notification(title, { body, tag: `silong-kitchen-${orderId || title}` });
+      n.onclick = () => {
+        try { window.focus(); } catch (_) {}
+        if (orderId != null) openDetail(orderId);
+        n.close();
+      };
+    }
+  } catch (_) {}
+}
+function updateDesktopAlertsButton() {
+  const btn = $("desktopAlerts");
+  if (!btn) return;
+  if (!("Notification" in window)) {
+    btn.textContent = "📣 Alerts (Sound)";
+    btn.classList.remove("alt");
+    btn.classList.add("ghost");
+    return;
+  }
+  const active = desktopAlertsOn && Notification.permission === "granted";
+  btn.textContent = active ? "📣 Alerts on" : "📣 Alerts";
+  btn.classList.toggle("alt", active);
+  btn.classList.toggle("ghost", !active);
 }
 const mins = (o) =>
   Math.max(0, Math.floor((Date.now() - new Date(o.created_at)) / 60000));
@@ -71,6 +155,28 @@ function age(o) {
   const m = mins(o),
     cls = m >= 10 ? "late" : m >= 5 ? "warn" : "";
   return `<span class="age ${cls}" title="Time since ordered">⏱ ${m < 1 ? "just now" : m + " min"}</span>`;
+}
+function checkLateOrders() {
+  const activeIds = new Set();
+  for (const o of data) {
+    if (o.status === "new" || o.status === "preparing") {
+      activeIds.add(o.id);
+      const elapsed = mins(o);
+      if (elapsed >= 10 && !lateAlertedIds.has(o.id)) {
+        lateAlertedIds.add(o.id);
+        toast(`Order #${o.order_no} has been waiting ${elapsed} min`, "warn", o.id);
+        beep("late");
+        notifyKitchen(
+          `Order #${o.order_no} delayed (${elapsed}m)`,
+          `${o.customer} is waiting for ${(o.items || []).length} item(s).`,
+          o.id,
+        );
+      }
+    }
+  }
+  for (const id of lateAlertedIds) {
+    if (!activeIds.has(id)) lateAlertedIds.delete(id);
+  }
 }
 const match = (o) =>
   (!typeFilter || o.type === typeFilter) &&
@@ -86,22 +192,37 @@ function card(o) {
   const payment = o.payment_method || "Cash";
   const receipt =
     payment !== "Cash" && o.receipt_url
-      ? `<button class="receipt-badge" type="button" data-receipt="${esc(o.receipt_url)}">View Receipt</button>`
+      ? `<button class="receipt-badge" type="button" data-receipt="${esc(o.receipt_url)}" data-receipt-order="${esc(o.id)}">View Receipt</button>`
+      : "";
+  const ocrPill =
+    payment !== "Cash"
+      ? `<span class="ocr-pill ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "✓ OCR Verified" : "⚠ Review Receipt"}</span>`
+      : "";
+  const badges =
+    receipt || ocrPill ? `<div class="order-badges">${receipt}${ocrPill}</div>` : "";
+  const cancelNote =
+    o.status === "cancelled" && o.cancel_reason
+      ? `<div class="cancel-note">Reason: ${esc(o.cancel_reason)}</div>`
       : "";
   return `<article class="order ${fresh.has(o.id) ? "fresh" : ""}" draggable="true" data-open="${o.id}" style="--c:var(--${o.status === "new" ? "rust" : o.status === "preparing" ? "gold" : o.status === "ready" ? "ok" : o.status === "done" ? "line" : "late"})">
     <div class="hd"><span class="no">#${esc(o.order_no)}</span>${age(o)}</div>
     <div class="meta"><b>${esc(o.customer)}</b>${o.phone ? " · " + esc(o.phone) : ""}<br><span class="tag">${ICON[o.type] || ""} ${esc(o.type)}${o.table_no ? " · Table " + esc(o.table_no) : ""}</span><br><span class="payment-tag">${esc(payment)}${o.payment_provider ? " (" + esc(o.payment_provider) + ")" : ""}${o.reference_number ? " · Ref: " + esc(o.reference_number) : ""}</span></div>
     <ul>${o.items.map((i) => `<li><b>${i.qty}×</b> ${esc(i.name)} <small>${esc(i.variant)}${i.addons ? " + " + esc(i.addons) : ""}</small></li>`).join("")}</ul>
     ${o.notes ? `<div class="notes">📝 ${esc(o.notes)}</div>` : ""}
+    ${cancelNote}
     <div class="total"><span>Total</span><span>${peso(o.total)}</span></div>
     ${n ? `<div class="acts"><button class="btn" data-id="${o.id}" data-s="${n[0]}">${n[1]}</button><button class="btn ghost" data-id="${o.id}" data-s="cancelled" title="Cancel order" aria-label="Cancel order">✕</button></div>` : ""}
-    ${receipt}
+    ${badges}
   </article>`;
 }
 
 function draw() {
   if (dragging) return;
   const cols = showDone ? COLS : COLS.slice(0, 3);
+  const filtered = !!(query || typeFilter);
+  const emptyHtml = filtered
+    ? '<div class="empty">No matching orders<br><button type="button" class="btn ghost empty-reset-btn" data-reset-board-filters>Clear filters</button></div>'
+    : '<div class="empty">Nothing here yet</div>';
   $("board").innerHTML = cols
     .map(([k, label]) => {
       const list = data
@@ -109,31 +230,40 @@ function draw() {
         .sort((a, b) =>
           ["done", "cancelled"].includes(k) ? b.id - a.id : a.id - b.id,
         );
-      return `<section class="col" data-s="${k}"><h2><span class="t">${label}</span><span class="n">${list.length}</span></h2>${list.map(card).join("") || '<div class="empty">Nothing here yet</div>'}</section>`;
+      return `<section class="col" data-s="${k}"><h2><span class="t">${label}</span><span class="n">${list.length}</span></h2>${list.map(card).join("") || emptyHtml}</section>`;
     })
     .join("");
 
   const ok = data.filter((o) => o.status !== "cancelled");
+  const activeCount = data.filter((o) => ["new", "preparing", "ready"].includes(o.status)).length;
   $("s-n").textContent = ok.length;
+  $("s-a").textContent = activeCount;
   const nw = data.filter((o) => o.status === "new").length;
   document.title = (nw ? `(${nw}) ` : "") + "Silong Café — Kitchen";
+  checkLateOrders();
 }
 
 /* ---------- detail dialog ---------- */
 function openDetail(id) {
   const o = data.find((x) => x.id == id);
   if (!o) return;
+  const payment = o.payment_method || "Cash";
+  const ocrDetailBadge =
+    payment !== "Cash"
+      ? ` <span class="ocr-pill ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "✓ OCR Verified" : "⚠ Review Receipt"}</span>`
+      : "";
   const d = $("detail");
   d.innerHTML = `<div class="sheet"><div class="ticket-brand" aria-label="Silong Café"><svg viewBox="0 0 100 70" width="64" height="46" fill="none" stroke="#243326" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 40 50 4l44 36"/><path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4M50 24c-3-4 3-6 0-10"/></svg><div><b>SILONG CAFÉ</b><small>Kanlungan mula sa pagod.</small></div></div><div class="hd"><span class="no">#${esc(o.order_no)}</span>${age(o)}</div>
-    <div class="meta"><b>${esc(o.customer)}</b>${o.phone ? " · " + esc(o.phone) : ""} · ${ICON[o.type] || ""} ${esc(o.type)}${o.table_no ? " · Table " + esc(o.table_no) : ""}<br>Ordered ${new Date(o.created_at).toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Manila" })}<br><b>Payment:</b> ${esc(o.payment_method || "Cash")}${o.reference_number ? " · Ref: " + esc(o.reference_number) : ""}${o.receipt_url ? ` · <button class="receipt-link" type="button" data-detail-receipt="${esc(o.receipt_url)}">View Receipt</button>` : ""}</div>
+    <div class="meta"><b>${esc(o.customer)}</b>${o.phone ? " · " + esc(o.phone) : ""} · ${ICON[o.type] || ""} ${esc(o.type)}${o.table_no ? " · Table " + esc(o.table_no) : ""}<br>Ordered ${new Date(o.created_at).toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Manila" })}<br><b>Payment:</b> ${esc(payment)}${o.payment_provider ? ` (${esc(o.payment_provider)})` : ""}${o.reference_number ? " · Ref: " + esc(o.reference_number) : ""}${ocrDetailBadge}${o.receipt_url ? ` · <button class="receipt-link" type="button" data-detail-receipt="${esc(o.receipt_url)}">View Receipt</button>` : ""}</div>
     <ul style="list-style:none;padding:0;margin:0">${o.items.map((i) => `<li style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--line)"><span><b>${i.qty}×</b> ${esc(i.name)}<small style="display:block;color:#7a5c48">${esc(i.variant)}${i.addons ? " + " + esc(i.addons) : ""}</small></span><span>${peso(i.qty * i.unit_price)}</span></li>`).join("")}</ul>
     ${o.notes ? `<div class="notes">📝 ${esc(o.notes)}</div>` : ""}
+    ${o.status === "cancelled" && o.cancel_reason ? `<div class="cancel-note">Cancelled: ${esc(o.cancel_reason)}</div>` : ""}
     <div class="total"><span>Total</span><span>${peso(o.total)}</span></div>
     <div class="steps" role="group" aria-label="Set status">${COLS.map(([k, l]) => `<button data-set="${k}" class="${o.status === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="acts" style="margin:0"><button class="btn" data-print>🖨 Print ticket</button><button class="btn ghost" data-close>Close</button></div></div>`;
   d.onclick = (e) => {
     const receipt = e.target.closest("[data-detail-receipt]");
-    if (receipt) return openReceipt(receipt.dataset.detailReceipt);
+    if (receipt) return openReceipt(receipt.dataset.detailReceipt, o);
     const b = e.target.closest("button");
     if (!b) {
       if (e.target === d) d.close();
@@ -147,35 +277,79 @@ function openDetail(id) {
   };
   d.showModal();
 }
+function printHtmlWithFallback(html) {
+  let w = null;
+  try {
+    w = window.open("", "_blank", "width=360,height=640");
+  } catch (_) {}
+  if (w) {
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 250);
+    return;
+  }
+  const frame = document.createElement("iframe");
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "0";
+  frame.style.height = "0";
+  frame.style.border = "0";
+  frame.setAttribute("aria-hidden", "true");
+  document.body.appendChild(frame);
+  const doc = frame.contentWindow?.document;
+  if (!doc) {
+    frame.remove();
+    toast("Your browser blocked printing.", "warn");
+    return;
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  setTimeout(() => {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch (_) {
+      toast("Could not open print dialog.", "warn");
+    }
+    setTimeout(() => frame.remove(), 2000);
+  }, 250);
+}
 function printTicket(o) {
-  const w = window.open("", "_blank", "width=360,height=620");
-  if (!w) return;
   const orderedAt = new Date(o.created_at).toLocaleString("en-PH", {
     timeZone: "Asia/Manila",
     dateStyle: "medium",
     timeStyle: "short",
   });
   const logo = `<svg viewBox="0 0 100 70" width="76" height="54" fill="none" stroke="#243326" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-label="Silong Café logo"><path d="M6 40 50 4l44 36"/><path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4M50 24c-3-4 3-6 0-10"/></svg>`;
-  const paymentLabel = o.payment_method === "Cash"
+  const paymentMethod = o.payment_method || "Cash";
+  const paymentLabel = paymentMethod === "Cash"
     ? "Cash"
-    : `${o.payment_method}${o.payment_provider ? ` (${o.payment_provider})` : ""}`;
-  const paymentLine = o.payment_method === "Cash"
+    : `${paymentMethod}${o.payment_provider ? ` (${o.payment_provider})` : ""}`;
+  const ocrLine = paymentMethod === "Cash"
+    ? ""
+    : `<br><b>Receipt check:</b> ${o.ocr_verified ? "OCR Verified" : "Manual Review Required"}`;
+  const paymentLine = paymentMethod === "Cash"
     ? "<b>Payment:</b> Cash"
-    : `<b>Payment:</b> ${esc(paymentLabel)}${o.reference_number ? ` · <b>Ref #</b>${esc(o.reference_number)}` : ""}`;
+    : `<b>Payment:</b> ${esc(paymentLabel)}${o.reference_number ? `<br><b>Ref #:</b> ${esc(o.reference_number)}` : ""}${ocrLine}`;
+  const totalQty = o.items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
   const items = o.items
     .map(
-      (i) => `<tr><td class="qty">${i.qty}×</td><td><b>${esc(i.name)}</b><small>${esc(i.variant)}${i.addons ? " · " + esc(i.addons) : ""}</small></td><td class="amount">${peso(i.qty * i.unit_price)}</td></tr>`,
+      (i) => `<tr><td class="qty">${i.qty}×</td><td><b>${esc(i.name)}</b><small>${esc(i.variant)}${i.addons ? " · " + esc(i.addons) : ""} (${peso(i.unit_price)} ea)</small></td><td class="amount">${peso(i.qty * i.unit_price)}</td></tr>`,
     )
     .join("");
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Silong Receipt #${esc(o.order_no)}</title><style>
-    *{box-sizing:border-box}body{margin:0;background:#f6ead6;color:#4a3022;font:14px/1.35 Georgia,serif}.receipt{width:80mm;max-width:100%;margin:0 auto;background:#fffaf0;padding:10mm 7mm}.brand{text-align:center;border-bottom:2px solid #b8863b;padding-bottom:7px}.brand h1{margin:2px 0 0;font:700 24px Cinzel,Georgia,serif;letter-spacing:.18em}.brand p{margin:1px 0;color:#b8863b;font-size:12px}.tagline{font-family:'Kaushan Script',cursive;color:#c4703d}.order-head{display:flex;justify-content:space-between;align-items:end;padding:10px 0 6px}.order-head .number{font:700 24px Cinzel,Georgia,serif;color:#243326}.meta{font-size:12px;padding-bottom:8px;border-bottom:1px dashed #dcc9a6}.meta b{color:#243326}table{width:100%;border-collapse:collapse}td{padding:7px 0;border-bottom:1px dashed #dcc9a6;vertical-align:top}td.qty{width:28px;font-weight:bold;color:#243326}td.amount{text-align:right;width:58px;white-space:nowrap;font-weight:bold}td small{display:block;color:#7a5c48;font-size:11px}.notes{margin:8px 0;padding:7px;background:#fff1d6;border-radius:6px;font-size:12px}.total{display:flex;justify-content:space-between;align-items:center;padding:9px 0;font:700 18px Cinzel,Georgia,serif;color:#243326}.payment{font-size:12px;border-top:2px solid #b8863b;padding-top:7px}.footer{text-align:center;color:#7a5c48;font-size:11px;margin-top:12px}@media print{@page{size:80mm auto;margin:0}body{background:#fff}.receipt{padding:8mm 6mm;width:80mm}}
-  </style></head><body><article class="receipt"><header class="brand">${logo}<h1>SILONG</h1><p>CAFÉ</p><div class="tagline">Kanlungan mula sa pagod.</div></header><div class="order-head"><div><div>ORDER</div><div class="number">#${esc(o.order_no)}</div></div><div class="meta">${esc(orderedAt)}</div></div><div class="meta"><b>${esc(o.customer)}</b>${o.phone ? " · " + esc(o.phone) : ""}<br>${esc(o.type)}${o.table_no ? " · Table " + esc(o.table_no) : ""}</div><table>${items}</table>${o.notes ? `<div class="notes"><b>Note:</b> ${esc(o.notes)}</div>` : ""}<div class="total"><span>TOTAL</span><span>${peso(o.total)}</span></div><div class="payment">${paymentLine}</div><footer class="footer">Thank you!<br>Made with care, served from the Silong.<br><b>Order Slip · Not an Official Receipt</b></footer></article></body></html>`);
-  w.document.close();
-  w.focus();
-  setTimeout(() => w.print(), 250);
+  const cancelBanner = o.status === "cancelled"
+    ? `<div class="cancel-banner">CANCELLED${o.cancel_reason ? ": " + esc(o.cancel_reason) : ""}</div>`
+    : "";
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Silong Receipt #${esc(o.order_no)}</title><style>
+    *{box-sizing:border-box}body{margin:0;background:#f6ead6;color:#4a3022;font:14px/1.35 Georgia,serif}.receipt{width:80mm;max-width:100%;margin:0 auto;background:#fffaf0;padding:10mm 7mm}.brand{text-align:center;border-bottom:2px solid #b8863b;padding-bottom:7px}.brand h1{margin:2px 0 0;font:700 24px Cinzel,Georgia,serif;letter-spacing:.18em}.brand p{margin:1px 0;color:#b8863b;font-size:12px}.tagline{font-family:'Kaushan Script',cursive;color:#c4703d}.order-head{display:flex;justify-content:space-between;align-items:end;padding:10px 0 6px}.order-head .number{font:700 24px Cinzel,Georgia,serif;color:#243326}.meta{font-size:12px;padding-bottom:8px;border-bottom:1px dashed #dcc9a6}.meta b{color:#243326}table{width:100%;border-collapse:collapse}td{padding:7px 0;border-bottom:1px dashed #dcc9a6;vertical-align:top}td.qty{width:28px;font-weight:bold;color:#243326}td.amount{text-align:right;width:58px;white-space:nowrap;font-weight:bold}td small{display:block;color:#7a5c48;font-size:11px}.notes{margin:8px 0;padding:7px;background:#fff1d6;border-radius:6px;font-size:12px}.cancel-banner{margin:8px 0;padding:6px;background:#fdeceb;border:1px solid #d47a6a;color:#8c2311;text-align:center;font-weight:bold;font-size:12px;border-radius:6px}.total{display:flex;justify-content:space-between;align-items:center;padding:9px 0;font:700 18px Cinzel,Georgia,serif;color:#243326}.payment{font-size:12px;border-top:2px solid #b8863b;padding-top:7px}.footer{text-align:center;color:#7a5c48;font-size:11px;margin-top:12px}@media print{@page{size:80mm auto;margin:0}body{background:#fff}.receipt{padding:8mm 6mm;width:80mm}}
+  </style></head><body><article class="receipt"><header class="brand">${logo}<h1>SILONG</h1><p>CAFÉ</p><div class="tagline">Kanlungan mula sa pagod.</div></header><div class="order-head"><div><div>ORDER</div><div class="number">#${esc(o.order_no)}</div></div><div class="meta">${esc(orderedAt)} (PHT)</div></div><div class="meta"><b>${esc(o.customer)}</b>${o.phone ? " · " + esc(o.phone) : ""}<br>${esc(o.type)}${o.table_no ? " · Table " + esc(o.table_no) : ""} · ${totalQty} item${totalQty === 1 ? "" : "s"}</div>${cancelBanner}<table>${items}</table>${o.notes ? `<div class="notes"><b>Note:</b> ${esc(o.notes)}</div>` : ""}<div class="total"><span>TOTAL</span><span>${peso(o.total)}</span></div><div class="payment">${paymentLine}</div><footer class="footer">Thank you!<br>Made with care, served from the Silong.<br><b>Order Slip · Not an Official Receipt</b></footer></article></body></html>`;
+  printHtmlWithFallback(html);
 }
 
-/* ---------- data ---------- */
+/* ---------- data & real-time SSE ---------- */
 function detectNew() {
   const ids = data.map((o) => o.id);
   if (seen) {
@@ -183,9 +357,14 @@ function detectNew() {
     if (added.length) {
       added.forEach((o) => {
         fresh.add(o.id);
-        toast(`New order #${o.order_no} from ${o.customer}`);
+        toast(`New order #${o.order_no} from ${o.customer}`, "new", o.id);
+        notifyKitchen(
+          `New order #${o.order_no}`,
+          `${o.customer} · ${o.type} · ${peso(o.total)}`,
+          o.id,
+        );
       });
-      beep();
+      beep("new");
       setTimeout(() => added.forEach((o) => fresh.delete(o.id)), 4000);
     }
   }
@@ -197,17 +376,20 @@ async function load() {
   loadInFlight = (async () => {
     if (!demo) {
       try {
-        const r = await fetch(API, { credentials: "include" });
+        const r = await fetch(API, { credentials: "include", cache: "no-store" });
         if (r.status === 401) {
-          $("mode").textContent = "Login required";
+          setConnectionMode("offline", "Login required");
           window.location.href = "/?admin=1";
           return;
         }
         if (!r.ok) throw 0;
         data = await r.json();
-        $("mode").textContent = "● Live";
+        setConnectionMode(
+          adminSseConnected ? "live" : "reconnecting",
+          adminSseConnected ? "● Live sync" : "● Live",
+        );
       } catch (e) {
-        $("mode").textContent = "○ Offline, retrying…";
+        setConnectionMode("offline", "○ Offline, retrying…");
         return;
       }
     }
@@ -256,6 +438,7 @@ async function setStatus(id, status) {
     return;
   }
   const prev = o.status;
+  markLocalMutation(o.id, status);
   o.status = status;
   draw(); // optimistic update
   if (demo) return;
@@ -264,14 +447,14 @@ async function setStatus(id, status) {
     if (!r) {
       o.status = prev;
       draw();
-      toast("Could not update the order. Check the connection.");
+      toast("Could not update the order. Check the connection.", "warn");
     } else {
       loadSales();
     }
   } catch (e) {
     o.status = prev;
     draw();
-    toast("Could not update the order. Check the connection.");
+    toast("Could not update the order. Check the connection.", "warn");
   }
 }
 
@@ -355,12 +538,76 @@ function startDemo() {
   data[2].status = "ready";
 }
 
-/* ---------- events ---------- */
+/* ---------- events & barista guide ---------- */
+if ($("baristaGuide")) {
+  try {
+    if (localStorage.getItem("silongBaristaGuideHidden") !== "1") {
+      $("baristaGuide").hidden = false;
+    }
+  } catch (_) {
+    $("baristaGuide").hidden = false;
+  }
+  if ($("dismissBaristaGuide")) {
+    $("dismissBaristaGuide").onclick = () => {
+      $("baristaGuide").hidden = true;
+      try { localStorage.setItem("silongBaristaGuideHidden", "1"); } catch (_) {}
+    };
+  }
+}
 $("snd").onclick = () => {
+  unlockKitchenAudio();
   sound = !sound;
   $("snd").textContent = sound ? "🔔 Sound on" : "🔕 Sound off";
-  if (sound) beep();
+  if (sound) beep("new");
 };
+updateDesktopAlertsButton();
+if ($("desktopAlerts")) {
+  $("desktopAlerts").onclick = async () => {
+    unlockKitchenAudio();
+    if (!("Notification" in window)) {
+      toast("Pop-up alerts aren’t supported in this browser — sound chimes & in-screen banners remain active.", "ok");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      toast("Pop-up alerts are blocked in browser site settings — sound & banners remain active.", "warn");
+      return;
+    }
+    if (Notification.permission === "default") {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          desktopAlertsOn = false;
+          try { localStorage.setItem("silongKitchenAlerts", "0"); } catch (_) {}
+          updateDesktopAlertsButton();
+          toast("Pop-up alerts declined — sound & in-screen banners remain active.", "warn");
+          return;
+        }
+        desktopAlertsOn = true;
+      } catch (_) {
+        toast("Pop-up alerts aren’t allowed in this view — sound & in-screen banners remain active.", "warn");
+        return;
+      }
+    } else {
+      desktopAlertsOn = !desktopAlertsOn;
+    }
+    try {
+      localStorage.setItem("silongKitchenAlerts", desktopAlertsOn ? "1" : "0");
+    } catch (_) {}
+    updateDesktopAlertsButton();
+    if (desktopAlertsOn) {
+      notifyKitchen(
+        "Silong Kitchen Alerts On",
+        "You’ll receive real-time pop-ups for new & 10-min delayed orders.",
+      );
+    }
+    toast(
+      desktopAlertsOn
+        ? "Pop-up alerts enabled — you’ll get alerts even in other tabs!"
+        : "Pop-up alerts paused (in-screen sound & banners stay on)",
+      "ok",
+    );
+  };
+}
 $("hist").onclick = () => {
   showDone = !showDone;
   $("hist").textContent = showDone ? "Hide finished" : "Show finished";
@@ -385,8 +632,18 @@ $("types").onclick = (e) => {
   draw();
 };
 $("board").onclick = (e) => {
+  if (e.target.closest("[data-reset-board-filters]")) {
+    query = "";
+    typeFilter = "";
+    $("q").value = "";
+    document.querySelectorAll("#types .chip").forEach((c) => c.classList.toggle("on", c.dataset.t === ""));
+    return draw();
+  }
   const receipt = e.target.closest("[data-receipt]");
-  if (receipt) return openReceipt(receipt.dataset.receipt);
+  if (receipt) {
+    const order = data.find((x) => String(x.id) === String(receipt.dataset.receiptOrder));
+    return openReceipt(receipt.dataset.receipt, order);
+  }
   const b = e.target.closest("button[data-id]");
   if (b) return setStatus(b.dataset.id, b.dataset.s);
   const c = e.target.closest("[data-open]");
@@ -425,37 +682,187 @@ const tick = () => {
     minute: "2-digit",
     timeZone: "Asia/Manila",
   });
+  if (!dragging && data.length) draw();
 };
 tick();
 setInterval(tick, 15000);
 
 let adminPollFailures = 0;
+function connectAdminEvents() {
+  if (demo || typeof window.EventSource !== "function") return;
+  if (adminSse) adminSse.close();
+  const es = new EventSource("/api/admin/events", { withCredentials: true });
+  adminSse = es;
+
+  es.addEventListener("open", () => {
+    adminSseConnected = true;
+    adminPollFailures = 0;
+    setConnectionMode("live", "● Live sync");
+    load();
+    loadSales();
+  });
+  es.addEventListener("connected", (event) => {
+    adminSseConnected = true;
+    adminPollFailures = 0;
+    try {
+      const info = JSON.parse(event.data || "{}");
+      adminServerless = !!info.serverless;
+    } catch (_) {}
+    setConnectionMode("live", "● Live sync");
+  });
+  es.addEventListener("order:created", (event) => {
+    try {
+      const order = JSON.parse(event.data || "{}");
+      if (!order.id || data.some((x) => Number(x.id) === Number(order.id))) return;
+      data.unshift(order);
+      if (seen) seen.add(order.id);
+      fresh.add(order.id);
+      toast(`New order #${order.order_no} from ${order.customer}`, "new", order.id);
+      beep("new");
+      notifyKitchen(
+        `New order #${order.order_no}`,
+        `${order.customer} · ${order.type} · ${peso(order.total)}`,
+        order.id,
+      );
+      draw();
+      setTimeout(() => {
+        fresh.delete(order.id);
+        if (!dragging) draw();
+      }, 4200);
+    } catch (_) {}
+  });
+  es.addEventListener("order:updated", (event) => {
+    try {
+      const updated = JSON.parse(event.data || "{}");
+      if (!updated.id) return;
+      const existing = data.find((x) => Number(x.id) === Number(updated.id));
+      if (!existing) {
+        load();
+        loadSales();
+        return;
+      }
+      const prevStatus = existing.status;
+      Object.assign(existing, {
+        status: updated.status || existing.status,
+        cancel_reason:
+          updated.cancel_reason !== undefined
+            ? updated.cancel_reason
+            : existing.cancel_reason,
+        updated_at: updated.updated_at || existing.updated_at,
+      });
+      draw();
+      if (prevStatus !== existing.status && !wasRecentlyMutatedLocally(existing.id, existing.status)) {
+        toast(
+          `Order #${existing.order_no} → ${COL_LABEL[existing.status] || existing.status}`,
+          existing.status === "cancelled" ? "warn" : "ok",
+          existing.id,
+        );
+      }
+      if (["done", "cancelled"].includes(existing.status)) loadSales();
+    } catch (_) {}
+  });
+  es.addEventListener("menu:updated", () => {
+    if ($("menuDlg").open) loadMenuManager();
+  });
+  es.onerror = () => {
+    adminSseConnected = false;
+    adminPollFailures++;
+    setConnectionMode(
+      adminPollFailures >= 3 ? "offline" : "reconnecting",
+      adminPollFailures >= 3 ? "○ Offline, retrying…" : "◐ Reconnecting…",
+    );
+  };
+}
+
+let adminPollTimer = null;
 async function pollAdminDashboard() {
+  clearTimeout(adminPollTimer);
   let failed = false;
   await load();
-  await new Promise((resolve) => setTimeout(resolve, 1500));
   await loadSales();
   if ($("mode").textContent.includes("Offline") || $("mode").textContent.includes("Login required")) {
     failed = true;
   }
   adminPollFailures = failed ? adminPollFailures + 1 : 0;
-  if (adminPollFailures >= 3) $("mode").textContent = "○ Offline, retrying…";
-  setTimeout(pollAdminDashboard, 5000);
+  if (adminPollFailures >= 3) setConnectionMode("offline", "○ Offline, retrying…");
+  const nextMs = adminSseConnected && !adminServerless ? 15000 : 4000;
+  adminPollTimer = setTimeout(pollAdminDashboard, nextMs);
 }
+connectAdminEvents();
 pollAdminDashboard();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     clearTimeout(window._adminVisibilityPoll);
-    window._adminVisibilityPoll = setTimeout(pollAdminDashboard, 100);
+    window._adminVisibilityPoll = setTimeout(() => {
+      pollAdminDashboard();
+      if (!adminSse || adminSse.readyState === 2) connectAdminEvents();
+    }, 100);
   }
 });
 
 /* ---------- receipt dialog ---------- */
-function openReceipt(url) {
-  $("receiptImage").src = url;
+function openReceipt(url, meta = null) {
+  const img = $("receiptImage");
+  const fallback = $("receiptFallback");
+  const stage = $("receiptStage");
+  const metaEl = $("receiptMeta");
+  const openTab = $("receiptOpenTab");
+  const zoomBtn = $("receiptZoom");
+
+  if (stage) stage.classList.remove("zoomed");
+  if (zoomBtn) zoomBtn.textContent = "🔍 Zoom";
+  if (fallback) fallback.hidden = true;
+  if (img) img.hidden = false;
+
+  if (openTab) {
+    if (url) {
+      openTab.href = url;
+      openTab.hidden = false;
+    } else {
+      openTab.hidden = true;
+    }
+  }
+
+  if (metaEl) {
+    if (meta) {
+      const no = meta.order_no || meta.orderNo || "";
+      const customer = meta.customer || "";
+      const method = meta.payment_method || meta.paymentMethod || "";
+      const provider = meta.payment_provider || meta.paymentProvider || "";
+      const ref = meta.reference_number || meta.referenceNumber || "";
+      const total = meta.total != null ? peso(Number(meta.total)) : "";
+      const verified = meta.ocr_verified ?? meta.ocrVerified;
+      const badge =
+        method && method !== "Cash"
+          ? ` <span class="ocr-pill ${verified ? "verified" : "manual"}">${verified ? "✓ OCR Verified" : "⚠ Review"}</span>`
+          : "";
+      metaEl.innerHTML = `<b>${no ? `Order #${esc(no)}` : "Payment Receipt"}${customer ? ` · ${esc(customer)}` : ""}${total ? ` · ${esc(total)}` : ""}</b><small>${esc(provider || method || "Digital payment")}${ref ? ` · Ref: <code>${esc(ref)}</code>` : ""}${badge}</small>`;
+    } else {
+      metaEl.innerHTML = "<b>Payment Receipt</b>";
+    }
+  }
+
+  img.onload = () => {
+    img.hidden = false;
+    if (fallback) fallback.hidden = true;
+  };
+  img.onerror = () => {
+    img.hidden = true;
+    if (fallback) fallback.hidden = false;
+  };
+  img.src = url;
   $("receiptDlg").showModal();
 }
 $("closeReceipt").onclick = () => $("receiptDlg").close();
+if ($("receiptZoom")) {
+  $("receiptZoom").onclick = () => {
+    const zoomed = $("receiptStage").classList.toggle("zoomed");
+    $("receiptZoom").textContent = zoomed ? "🔍 Fit" : "🔍 Zoom";
+  };
+}
+if ($("receiptImage")) {
+  $("receiptImage").onclick = () => $("receiptZoom")?.click();
+}
 
 /* ---------- sales report ---------- */
 function manilaDate() {
@@ -473,22 +880,58 @@ function configureDateControls() {
   const today = manilaDate();
   $("sales-date").max = today;
   $("report-date").max = today;
+  const salesIso = $("sales-date").value || today;
+  const reportIso = $("report-date").value || today;
+  document.querySelectorAll("[data-date-step='1']").forEach((b) => (b.disabled = salesIso >= today));
+  document.querySelectorAll("[data-report-step='1']").forEach((b) => (b.disabled = reportIso >= today));
+}
+function renderSalesReportData(data, emptyMsg = "No finished orders for this date.") {
+  reportData = data;
+  const ordLabel = (n) => `${n} order${n === 1 ? "" : "s"}`;
+  $("report-sales").textContent = peso(reportData.sales);
+  $("report-count").textContent = reportData.orderCount;
+  $("report-cash").textContent = peso(reportData.cashSales);
+  $("report-ewallet").textContent = peso(reportData.ewalletSales);
+  $("report-bank").textContent = peso(reportData.bankSales);
+  $("report-cash-count").textContent = ordLabel(reportData.cashOrders);
+  $("report-ewallet-count").textContent = ordLabel(reportData.ewalletOrders);
+  $("report-bank-count").textContent = ordLabel(reportData.bankOrders);
+
+  $("reportOrders").innerHTML = reportData.orders.length
+    ? reportData.orders
+        .map((o) => {
+          const items = o.items
+            .map((i) => `${i.qty}× ${esc(i.name)} (${esc(i.variant)}${i.addons ? " · " + esc(i.addons) : ""})`)
+            .join("<br>");
+          const time = new Date(o.created_at).toLocaleTimeString("en-PH", {
+            timeZone: "Asia/Manila",
+            hour: "numeric",
+            minute: "2-digit",
+          });
+          return `<article class="report-order"><div><b>#${esc(o.order_no)}</b><small>${esc(time)} · ${esc(o.customer)} · ${esc(o.type)}</small></div><div>${items}</div><div class="report-payment"><b>${esc(o.payment_method || "Cash")}</b>${o.reference_number ? `<small>Ref #${esc(o.reference_number)}</small>` : ""}</div><b>${peso(o.total)}</b></article>`;
+        })
+        .join("")
+    : `<p class="meta">${emptyMsg}</p>`;
+
+  $("auditGallery").innerHTML = reportData.receipts.length
+    ? reportData.receipts
+        .map((r) => `<button class="audit-card" type="button" data-audit-url="${esc(r.receiptUrl)}" data-audit-id="${esc(r.id || "")}"><img src="${esc(r.receiptUrl)}" alt="Receipt for order #${esc(r.orderNo)}" onerror="this.alt='Image unavailable'" /><div><b>#${esc(r.orderNo)}${r.customer ? " · " + esc(r.customer) : ""}</b><span>${esc(r.paymentProvider || r.paymentMethod || "")} · Ref #${esc(r.referenceNumber || "—")}</span><strong>${peso(r.total)}</strong></div></button>`)
+        .join("")
+    : '<p class="meta">No digital receipts for this period.</p>';
 }
 async function loadRangeReport(from, to) {
   try {
-    const r = await fetch(`/api/admin/sales?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&date=${encodeURIComponent(to)}`);
+    const r = await fetch(`/api/admin/sales?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&date=${encodeURIComponent(to)}`, { credentials: "include" });
+    if (r.status === 401) {
+      window.location.href = "/?admin=1";
+      return;
+    }
     if (!r.ok) throw 0;
-    reportData = await r.json();
-    $("report-sales").textContent = peso(reportData.sales);
-    $("report-count").textContent = reportData.orderCount;
-    $("report-cash").textContent = peso(reportData.cashSales);
-    $("report-ewallet").textContent = peso(reportData.ewalletSales);
-    $("report-bank").textContent = peso(reportData.bankSales);
-    $("report-cash-count").textContent = `${reportData.cashOrders} orders`;
-    $("report-ewallet-count").textContent = `${reportData.ewalletOrders} orders`;
-    $("report-bank-count").textContent = `${reportData.bankOrders} orders`;
+    renderSalesReportData(await r.json(), "No finished orders in this date range.");
   } catch (_) {
-    $("reportOrders").innerHTML = '<p class="meta">Could not load sales report.</p>';
+    $("reportOrders").innerHTML = '<p class="meta">Could not load sales report. <button type="button" class="btn ghost empty-reset-btn" id="retryReport">Retry</button></p>';
+    const btn = $("retryReport");
+    if (btn) btn.onclick = () => loadRangeReport(from, to);
   }
 }
 $("sales-date").value = manilaDate();
@@ -499,6 +942,55 @@ configureDateControls();
 $("sales-date").onchange = null;
 async function loadSales() {
   const date = $("sales-date").value || manilaDate();
+  const isRange = activeSalesFilter.type === "week" && activeSalesFilter.from && activeSalesFilter.to;
+  const url = isRange
+    ? `/api/admin/sales?from=${encodeURIComponent(activeSalesFilter.from)}&to=${encodeURIComponent(activeSalesFilter.to)}&date=${encodeURIComponent(activeSalesFilter.to)}`
+    : `/api/admin/sales?date=${encodeURIComponent(date)}`;
+  try {
+    const r = await fetch(url, { credentials: "include" });
+    if (r.status === 401) {
+      window.location.href = "/?admin=1";
+      return;
+    }
+    if (!r.ok) throw 0;
+    const s = await r.json();
+    const ordLabel = (n) => `${n} order${n === 1 ? "" : "s"}`;
+    $("s-n").textContent = s.orderCount;
+    $("s-s").textContent = peso(s.sales);
+    $("cash-sales").textContent = peso(s.cashSales);
+    $("ewallet-sales").textContent = peso(s.ewalletSales);
+    $("bank-sales").textContent = peso(s.bankSales);
+    $("cash-orders").textContent = ordLabel(s.cashOrders);
+    $("ewallet-orders").textContent = ordLabel(s.ewalletOrders);
+    $("bank-orders").textContent = ordLabel(s.bankOrders);
+    $("top-title").textContent = isRange
+      ? "Top sellers (7 days)"
+      : date === manilaDate()
+        ? "Top sellers today"
+        : "Top sellers";
+    $("top").innerHTML = s.topSellers.length
+      ? s.topSellers.map((x) => `<div class="bar"><div><span>${esc(x.name)}</span><b>${x.quantity}</b></div><i style="width:${Math.max(8, x.quantity / s.topSellers[0].quantity * 100)}%"></i></div>`).join("")
+      : '<p class="meta">No finished sales yet.</p>';
+  } catch (_) {
+    $("top").innerHTML = '<p class="meta">Could not load sales. <button type="button" class="btn ghost empty-reset-btn" id="retrySales">Retry</button></p>';
+    const btn = $("retrySales");
+    if (btn) btn.onclick = loadSales;
+  }
+}
+async function openSalesReport() {
+  $("report-date").value = $("sales-date").value || manilaDate();
+  if (activeSalesFilter.type === "week" && activeSalesFilter.from && activeSalesFilter.to) {
+    $("report-date-label").textContent = `${formatDateLabel(activeSalesFilter.from)} – ${formatDateLabel(activeSalesFilter.to)}`;
+    await loadRangeReport(activeSalesFilter.from, activeSalesFilter.to);
+  } else {
+    $("report-date-label").textContent = formatDateLabel($("report-date").value);
+    await loadReport($("report-date").value);
+  }
+  configureDateControls();
+  $("salesDlg").showModal();
+}
+
+async function loadReport(date) {
   try {
     const r = await fetch(`/api/admin/sales?date=${encodeURIComponent(date)}`, { credentials: "include" });
     if (r.status === 401) {
@@ -506,65 +998,11 @@ async function loadSales() {
       return;
     }
     if (!r.ok) throw 0;
-    const s = await r.json();
-    $("s-n").textContent = s.orderCount;
-    $("s-s").textContent = peso(s.sales);
-    $("cash-sales").textContent = peso(s.cashSales);
-    $("ewallet-sales").textContent = peso(s.ewalletSales);
-    $("bank-sales").textContent = peso(s.bankSales);
-    $("ewallet-orders").textContent = `${s.ewalletOrders} orders`;
-    $("bank-orders").textContent = `${s.bankOrders} orders`;
-    $("top-title").textContent = date === manilaDate() ? "Top sellers today" : "Top sellers";
-    $("top").innerHTML = s.topSellers.length
-      ? s.topSellers.map((x) => `<div class="bar"><div><span>${esc(x.name)}</span><b>${x.quantity}</b></div><i style="width:${Math.max(8, x.quantity / s.topSellers[0].quantity * 100)}%"></i></div>`).join("")
-      : '<p class="meta">No finished sales yet.</p>';
+    renderSalesReportData(await r.json());
   } catch (_) {
-    $("top").innerHTML = '<p class="meta">Could not load sales.</p>';
-  }
-}
-async function openSalesReport() {
-  $("report-date").value = $("sales-date").value || manilaDate();
-  await loadReport($("report-date").value);
-  $("salesDlg").showModal();
-}
-
-async function loadReport(date) {
-  try {
-    const r = await fetch(`/api/admin/sales?date=${encodeURIComponent(date)}`);
-    if (!r.ok) throw 0;
-    reportData = await r.json();
-    $("report-sales").textContent = peso(reportData.sales);
-    $("report-count").textContent = reportData.orderCount;
-    $("report-cash").textContent = peso(reportData.cashSales);
-    $("report-ewallet").textContent = peso(reportData.ewalletSales);
-    $("report-bank").textContent = peso(reportData.bankSales);
-    $("report-cash-count").textContent = `${reportData.cashOrders} orders`;
-    $("report-ewallet-count").textContent = `${reportData.ewalletOrders} orders`;
-    $("report-bank-count").textContent = `${reportData.bankOrders} orders`;
-
-    $("reportOrders").innerHTML = reportData.orders.length
-      ? reportData.orders
-          .map((o) => {
-            const items = o.items
-              .map((i) => `${i.qty}× ${esc(i.name)} (${esc(i.variant)}${i.addons ? " · " + esc(i.addons) : ""})`)
-              .join("<br>");
-            const time = new Date(o.created_at).toLocaleTimeString("en-PH", {
-              timeZone: "Asia/Manila",
-              hour: "numeric",
-              minute: "2-digit",
-            });
-            return `<article class="report-order"><div><b>#${esc(o.order_no)}</b><small>${esc(time)} · ${esc(o.customer)} · ${esc(o.type)}</small></div><div>${items}</div><div class="report-payment"><b>${esc(o.payment_method || "Cash")}</b>${o.reference_number ? `<small>Ref #${esc(o.reference_number)}</small>` : ""}</div><b>${peso(o.total)}</b></article>`;
-          })
-          .join("")
-      : '<p class="meta">No finished orders for this date.</p>';
-
-    $("auditGallery").innerHTML = reportData.receipts.length
-      ? reportData.receipts
-          .map((r) => `<button class="audit-card" type="button" data-audit-url="${esc(r.receiptUrl)}"><img src="${esc(r.receiptUrl)}" alt="Receipt for order #${esc(r.orderNo)}" /><div><b>#${esc(r.orderNo)}</b><span>Ref #${esc(r.referenceNumber || "—")}</span><strong>${peso(r.total)}</strong></div></button>`)
-          .join("")
-      : '<p class="meta">No digital receipts for this date.</p>';
-  } catch (_) {
-    $("reportOrders").innerHTML = '<p class="meta">Could not load sales report.</p>';
+    $("reportOrders").innerHTML = '<p class="meta">Could not load sales report. <button type="button" class="btn ghost empty-reset-btn" id="retryReportSingle">Retry</button></p>';
+    const btn = $("retryReportSingle");
+    if (btn) btn.onclick = () => loadReport(date);
   }
 }
 
@@ -578,7 +1016,11 @@ async function exportActiveSalesCsv() {
     ? activeSalesFilter
     : { type: "today", from: manilaDate(), to: manilaDate() };
   try {
-    const r = await fetch(`/api/admin/sales?from=${encodeURIComponent(filter.from)}&to=${encodeURIComponent(filter.to)}&date=${encodeURIComponent(filter.to)}`);
+    const r = await fetch(`/api/admin/sales?from=${encodeURIComponent(filter.from)}&to=${encodeURIComponent(filter.to)}&date=${encodeURIComponent(filter.to)}`, { credentials: "include" });
+    if (r.status === 401) {
+      window.location.href = "/?admin=1";
+      return;
+    }
     if (!r.ok) throw 0;
     downloadSalesCsv(await r.json(), filter);
   } catch (_) {
@@ -619,9 +1061,38 @@ function downloadSalesCsv(data, filter) {
   URL.revokeObjectURL(url);
 }
 
-/* ---------- logout ---------- */
+/* ---------- customer POV preview & logout ---------- */
+if ($("customerMenuBtn")) {
+  $("customerMenuBtn").onclick = () => {
+    const frame = $("customerViewFrame");
+    if (frame) frame.src = `/?preview=1&t=${Date.now()}`;
+    $("customerViewDlg").showModal();
+  };
+}
+if ($("refreshCustomerView")) {
+  $("refreshCustomerView").onclick = () => {
+    const frame = $("customerViewFrame");
+    if (frame) frame.src = `/?preview=1&t=${Date.now()}`;
+  };
+}
+if ($("closeCustomerView")) {
+  $("closeCustomerView").onclick = () => {
+    $("customerViewDlg").close();
+  };
+}
+if ($("customerViewDlg")) {
+  $("customerViewDlg").addEventListener("close", () => {
+    const frame = $("customerViewFrame");
+    if (frame) frame.removeAttribute("src");
+  });
+}
 $("logout").onclick = async () => {
-  await fetch("/api/admin/logout", { method: "POST" });
+  const btn = $("logout");
+  btn.disabled = true;
+  btn.textContent = "Logging out…";
+  try {
+    await fetch("/api/admin/logout", { method: "POST", credentials: "include" });
+  } catch (_) {}
   window.location.href = "/";
 };
 
@@ -646,7 +1117,9 @@ document.querySelectorAll("[data-report-tab]").forEach((tab) => {
 
 $("auditGallery").onclick = (e) => {
   const card = e.target.closest("[data-audit-url]");
-  if (card) openReceipt(card.dataset.auditUrl);
+  if (!card) return;
+  const meta = reportData?.receipts?.find((r) => String(r.id || "") === String(card.dataset.auditId || "") || r.receiptUrl === card.dataset.auditUrl) || null;
+  openReceipt(card.dataset.auditUrl, meta);
 };
 
 /* ---------- calendar ---------- */
@@ -710,16 +1183,23 @@ function setSalesDate(iso, source = "calendar") {
   if (!["today", "yesterday", "week"].includes(source))
     activeSalesFilter = { type: "date", from: iso, to: iso };
   $("sales-date").value = iso;
-  $("sales-date-label").textContent = formatDateLabel(iso);
   $("report-date").value = iso;
-  $("report-date-label").textContent = formatDateLabel(iso);
+  const label = source === "week" && activeSalesFilter.from && activeSalesFilter.to
+    ? `${formatDateLabel(activeSalesFilter.from)} – ${formatDateLabel(activeSalesFilter.to)}`
+    : formatDateLabel(iso);
+  $("sales-date-label").textContent = label;
+  $("report-date-label").textContent = label;
+  configureDateControls();
   document.querySelectorAll("[data-date-preset]").forEach((b) => b.classList.remove("on"));
   if (source === "today") document.querySelector('[data-date-preset="today"]')?.classList.add("on");
   if (source === "yesterday") document.querySelector('[data-date-preset="yesterday"]')?.classList.add("on");
   if (source === "week") document.querySelector('[data-date-preset="week"]')?.classList.add("on");
   closeAllCalendars();
   loadSales();
-  if ($("salesDlg").open) loadReport(iso);
+  if ($("salesDlg").open) {
+    if (source === "week") loadRangeReport(activeSalesFilter.from, activeSalesFilter.to);
+    else loadReport(iso);
+  }
 }
 
 /* ---------- calendar navigation and presets ---------- */
@@ -739,7 +1219,6 @@ document.querySelectorAll("[data-date-preset]").forEach((button) => {
     if (preset === "week") {
       activeSalesFilter = { type: "week", from: shiftManilaDate(manilaDate(), -6), to: manilaDate() };
       setSalesDate(manilaDate(), "week");
-      if ($("salesDlg").open) loadRangeReport(shiftManilaDate(manilaDate(), -6), manilaDate());
     }
   };
 });
@@ -814,9 +1293,13 @@ function renderAuditCalendar() {
 /* ---------- menu & price manager ---------- */
 
 async function apiJson(url, options = {}) {
-  const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+  const response = await fetch(url, {
+    credentials: "include",
+    ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+  });
   if (response.status === 401) {
-    window.location.href = "/";
+    window.location.href = "/?admin=1";
     throw new Error("Login required");
   }
   const data = await response.json().catch(() => ({}));
@@ -846,6 +1329,7 @@ function renderMenuManager() {
       <label class="addon-price"><span>Price</span><input aria-label="Add-on price" type="number" min="0" value="${addon.price}" data-addon-price></label>
       <label class="stock-switch"><input type="checkbox" data-addon-available ${addon.is_available ? "checked" : ""}> <span>${addon.is_available ? "Available" : "Sold out"}</span></label>
       <button type="button" class="addon-save" data-addon-save>Save</button>
+      <button type="button" class="addon-delete" data-addon-delete>Delete</button>
     </div>`).join("") || '<div class="menu-empty">No add-ons yet.</div>';
 
   $("menuManagerCategories").innerHTML = menuManagerData.categories.map((category) => `
@@ -860,6 +1344,12 @@ function renderMenuManager() {
             </div>
             <label class="menu-description"><span>Description</span><input value="${esc(item.d || "")}" data-item-description maxlength="300" placeholder="Optional description"></label>
             <label class="menu-category-select"><span>Category</span><select data-item-category>${menuManagerData.categories.map((c) => `<option value="${esc(c.id)}" ${c.id === category.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+            <label class="menu-tag-select"><span>Tag</span><select data-item-tag>
+              <option value="" ${!item.t ? "selected" : ""}>None</option>
+              <option value="best" ${item.t === "best" ? "selected" : ""}>★ Best seller</option>
+              <option value="sig" ${item.t === "sig" ? "selected" : ""}>♛ Barista’s choice</option>
+              <option value="new" ${item.t === "new" ? "selected" : ""}>✨ New</option>
+            </select></label>
             <div class="variant-grid">
               ${item.variants.map((variant) => `
                 <div class="variant-row" data-variant-id="${variant.id}">
@@ -885,7 +1375,6 @@ $("menuManagerOpen").onclick = () => {
 $("closeMenuManager").onclick = () => $("menuDlg").close();
 
 $("menuAddForm").onsubmit = async (event) => {
-  event.preventEvent?.();
   event.preventDefault();
   try {
     await apiJson("/api/admin/menu/items", {
@@ -894,6 +1383,7 @@ $("menuAddForm").onsubmit = async (event) => {
         category_id: $("menuAddCategory").value,
         name: $("menuAddName").value,
         description: $("menuAddDescription").value,
+        tag: $("menuAddTag") ? $("menuAddTag").value : "",
         variants: [{ name: "Iced", price: $("menuAddPrice").value }],
       }),
     });
@@ -905,12 +1395,24 @@ $("menuAddForm").onsubmit = async (event) => {
 };
 
 $("menuManagerCategories").onclick = async (event) => {
+  const removeVariant = event.target.closest("[data-remove-variant]");
+  if (removeVariant) {
+    removeVariant.closest(".variant-row")?.remove();
+    return;
+  }
+
   const row = event.target.closest(".menu-item-row");
   if (!row) return;
   const id = row.dataset.itemId;
 
   if (event.target.closest("[data-add-variant]")) {
-    row.querySelector(".variant-grid").insertAdjacentHTML("beforeend", '<div class="variant-row" data-variant-id=""><input aria-label="Variant name" value="Variant" data-variant-name><input aria-label="Variant price" type="number" min="0" value="99" data-variant-price><label class="stock-switch"><input type="checkbox" data-variant-available checked><span>On</span></label></div>');
+    const addBtn = row.querySelector("[data-add-variant]");
+    addBtn.insertAdjacentHTML("beforebegin", `<div class="variant-row" data-variant-id="">
+      <label><span>Variant</span><input aria-label="Variant name" value="Variant" data-variant-name></label>
+      <label><span>Price ₱</span><input aria-label="Variant price" type="number" min="0" value="99" data-variant-price></label>
+      <label class="stock-switch variant-switch"><input type="checkbox" data-variant-available checked><span>On</span></label>
+      <button type="button" class="variant-remove" data-remove-variant title="Remove unsaved variant" aria-label="Remove unsaved variant">×</button>
+    </div>`);
   }
 
   if (event.target.closest("[data-item-save]")) {
@@ -926,6 +1428,7 @@ $("menuManagerCategories").onclick = async (event) => {
         body: JSON.stringify({
           name: row.querySelector("[data-item-name]").value,
           description: row.querySelector("[data-item-description]").value,
+          tag: row.querySelector("[data-item-tag]") ? row.querySelector("[data-item-tag]").value : "",
           category_id: row.querySelector("[data-item-category]").value,
           is_available: row.querySelector("[data-item-available]").checked,
           variants,
@@ -977,8 +1480,8 @@ $("menuManagerCategories").onchange = async (event) => {
 $("menuAddons").onclick = async (event) => {
   const row = event.target.closest(".addon-row");
   if (!row) return;
+  const name = row.querySelector("[data-addon-name]").value;
   if (event.target.closest("[data-addon-save]")) {
-    const name = row.querySelector("[data-addon-name]").value;
     try {
       await apiJson(`/api/admin/menu/addons/${encodeURIComponent(name)}`, {
         method: "PATCH",
@@ -988,6 +1491,27 @@ $("menuAddons").onclick = async (event) => {
         }),
       });
       toast("Add-on saved");
+      await loadMenuManager();
+    } catch (error) { toast(error.message); }
+  }
+  if (event.target.closest("[data-addon-delete]")) {
+    const delBtn = event.target.closest("[data-addon-delete]");
+    if (!delBtn.dataset.confirming) {
+      delBtn.dataset.confirming = "true";
+      delBtn.textContent = "Confirm?";
+      delBtn.classList.add("confirm-delete");
+      setTimeout(() => {
+        if (delBtn.isConnected) {
+          delBtn.removeAttribute("data-confirming");
+          delBtn.textContent = "Delete";
+          delBtn.classList.remove("confirm-delete");
+        }
+      }, 4000);
+      return;
+    }
+    try {
+      await apiJson(`/api/admin/menu/addons/${encodeURIComponent(name)}`, { method: "DELETE" });
+      toast("Add-on deleted");
       await loadMenuManager();
     } catch (error) { toast(error.message); }
   }
@@ -1065,17 +1589,24 @@ $("cancelForm").onsubmit = async (event) => {
   event.preventDefault();
   if (!pendingCancelId || !pendingCancelReason) return;
   try {
+    markLocalMutation(pendingCancelId, "cancelled");
     const r = await fetch(`${API}/${pendingCancelId}`, {
       method:"PATCH",
+      credentials:"include",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({status:"cancelled", cancelReason:pendingCancelReason}),
     });
+    if (r.status === 401) {
+      window.location.href = "/?admin=1";
+      return;
+    }
     if (!r.ok) throw 0;
     $("cancelDlg").close();
+    toast("Order cancelled", "warn");
     await load();
     loadSales();
-  } catch (_) { toast("Could not cancel the order."); }
-}
+  } catch (_) { toast("Could not cancel the order.", "warn"); }
+};
 
 /* ---------- Audit Safe ---------- */
 function shiftIso(date, days) {
@@ -1084,21 +1615,54 @@ function shiftIso(date, days) {
   return d.toISOString().slice(0,10);
 }
 
+function updateAuditStepState() {
+  const today = manilaDate();
+  const current = $("auditCustomDate").value || auditRange.to || today;
+  document.querySelectorAll("[data-audit-step='1']").forEach((b) => (b.disabled = current >= today));
+}
+
+let lastAuditRows = [];
 async function loadAuditLedger() {
   const filter = $("auditFilter").value;
+  updateAuditStepState();
   try {
-    const r = await fetch(`/api/admin/audit?from=${encodeURIComponent(auditRange.from)}&to=${encodeURIComponent(auditRange.to)}&filter=${encodeURIComponent(filter)}`);
+    const r = await fetch(`/api/admin/audit?from=${encodeURIComponent(auditRange.from)}&to=${encodeURIComponent(auditRange.to)}&filter=${encodeURIComponent(filter)}`, { credentials: "include" });
+    if (r.status === 401) {
+      window.location.href = "/?admin=1";
+      return;
+    }
     if (!r.ok) throw 0;
     const rows = await r.json();
+    lastAuditRows = rows;
+    const totalAmount = rows.filter((o) => o.status !== "cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0);
+    const finishedCount = rows.filter((o) => o.status === "done").length;
+    const cancelledCount = rows.filter((o) => o.status === "cancelled").length;
+    const reviewCount = rows.filter((o) => o.payment_method !== "Cash" && !o.ocr_verified).length;
+    const summaryHtml = `
+      <div class="audit-summary">
+        <div><span>Transactions</span><b>${rows.length}</b></div>
+        <div><span>Active / Finished Value</span><b>${peso(totalAmount)}</b></div>
+        <div><span>Finished / Cancelled</span><b>${finishedCount} / ${cancelledCount}</b></div>
+        <div><span>Manual OCR Review</span><b>${reviewCount}</b></div>
+      </div>
+    `;
     $("auditLedger").innerHTML = rows.length ? `
-      <div class="audit-table-head"><span>Order</span><span>Customer / Payment</span><span>Reference / OCR</span><span>Receipt</span><span>Total / Status</span></div>
-      ${rows.map((o) => {
-        const time = new Date(o.created_at).toLocaleString("en-PH", { timeZone:"Asia/Manila", month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
-        const receipt = o.receipt_url ? `<button type="button" class="audit-thumb" data-audit-url="${esc(o.receipt_url)}"><img src="${esc(o.receipt_url)}" alt="Receipt for #${esc(o.order_no)}"></button>` : '<span class="audit-none">Cash / no receipt</span>';
-        return `<article class="audit-row"><div><b>#${esc(o.order_no)}</b><small>${esc(time)}</small></div><div><b>${esc(o.customer)}</b><small>${esc(o.payment_method || "Cash")}${o.payment_provider ? ` · ${esc(o.payment_provider)}` : ""}</small></div><div><code>${esc(o.reference_number || "—")}</code><span class="ocr-badge ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "Verified" : "Manual"}</span></div>${receipt}<div><b>${peso(o.total)}</b><small class="audit-status ${esc(o.status)}">${esc(o.status)}${o.cancel_reason ? `<br>${esc(o.cancel_reason)}` : ""}</small></div></article>`;
-      }).join("")}
-    ` : '<div class="menu-empty">No transactions match this audit filter.</div>';
-  } catch (_) { $("auditLedger").innerHTML = '<div class="menu-empty">Could not load Audit Safe ledger.</div>'; }
+      ${summaryHtml}
+      <div class="audit-table-wrap">
+        <div class="audit-table-head"><span>Order</span><span>Customer / Payment</span><span>Reference / OCR</span><span>Receipt</span><span>Total / Status</span></div>
+        ${rows.map((o) => {
+          const time = new Date(o.created_at).toLocaleString("en-PH", { timeZone:"Asia/Manila", month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+          const receipt = o.receipt_url ? `<button type="button" class="audit-thumb" data-audit-url="${esc(o.receipt_url)}" data-audit-id="${esc(o.id)}"><img src="${esc(o.receipt_url)}" alt="Receipt for #${esc(o.order_no)}" onerror="this.alt='Unavailable'"></button>` : '<span class="audit-none">Cash / no receipt</span>';
+          const ocrLabel = o.payment_method === "Cash" ? "" : `<span class="ocr-badge ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "Verified" : "Manual"}</span>`;
+          return `<article class="audit-row"><div><b>#${esc(o.order_no)}</b><small>${esc(time)}</small></div><div><b>${esc(o.customer)}</b><small>${esc(o.payment_method || "Cash")}${o.payment_provider ? ` · ${esc(o.payment_provider)}` : ""}</small></div><div><code>${esc(o.reference_number || "—")}</code>${ocrLabel}</div>${receipt}<div><b>${peso(o.total)}</b><small class="audit-status ${esc(o.status)}">${esc(o.status)}${o.cancel_reason ? `<br>${esc(o.cancel_reason)}` : ""}</small></div></article>`;
+        }).join("")}
+      </div>
+    ` : `${summaryHtml}<div class="menu-empty">No transactions match this audit filter.</div>`;
+  } catch (_) {
+    $("auditLedger").innerHTML = '<div class="menu-empty">Could not load Audit Safe ledger.<br><button type="button" class="btn ghost empty-reset-btn" id="retryAudit">Retry</button></div>';
+    const retryAudit = $("retryAudit");
+    if (retryAudit) retryAudit.onclick = loadAuditLedger;
+  }
 }
 
 $("auditSafeOpen").onclick = () => {
@@ -1140,11 +1704,17 @@ $("auditDlg").addEventListener("click", (event) => {
 $("auditFilter").onchange = loadAuditLedger;
 $("auditLedger").onclick = (event) => {
   const thumb=event.target.closest("[data-audit-url]");
-  if (thumb) openReceipt(thumb.dataset.auditUrl);
+  if (!thumb) return;
+  const meta = lastAuditRows.find((r) => String(r.id) === String(thumb.dataset.auditId || "")) || null;
+  openReceipt(thumb.dataset.auditUrl, meta);
 };
 $("auditExportCsv").onclick = async () => {
   const filter=$("auditFilter").value;
-  const r=await fetch(`/api/admin/audit?from=${encodeURIComponent(auditRange.from)}&to=${encodeURIComponent(auditRange.to)}&filter=${encodeURIComponent(filter)}`);
+  const r=await fetch(`/api/admin/audit?from=${encodeURIComponent(auditRange.from)}&to=${encodeURIComponent(auditRange.to)}&filter=${encodeURIComponent(filter)}`, { credentials: "include" });
+  if (r.status === 401) {
+    window.location.href = "/?admin=1";
+    return;
+  }
   if(!r.ok){toast("Could not prepare audit export.");return;}
   const rows=await r.json();
   const headers=["Order #","Date & Time (Asia/Manila)","Customer","Payment Method","Payment Provider","Reference Number","Receipt URL","Receipt Hash","OCR Verified","Total","Status","Cancel Reason"];

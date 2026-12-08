@@ -4,8 +4,9 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "dev": "powershell -ExecutionPolicy Bypass -File scripts/start.ps1",
-    "stop": "powershell -NoProfile -Command \"Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }\""
+    "dev": "node server.js",
+    "build": "node -c server.js && node -c memory-db.js && node -c menu.js && node -c public/customer.js && node -c public/kitchen/seller.js",
+    "lint": "node -c server.js && node -c memory-db.js && node -c menu.js && node -c public/customer.js && node -c public/kitchen/seller.js"
   },
   "engines": {
     "node": ">=18"

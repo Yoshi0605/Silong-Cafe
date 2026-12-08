@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Kaushan+Script&family=Lora:wght@400;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/kitchen/seller.css" />
+    <link rel="stylesheet" href="/kitchen/seller.css?v=20261208f" />
   </head>
   <body>
     <header class="top">
@@ -59,16 +59,24 @@
         ><button class="chip" data-t="Pickup">🛍 Pickup</button>
       </div>
       <div class="acts">
-        <button class="btn ghost" id="auditSafeOpen" type="button">
+        <button class="btn ghost" id="auditSafeOpen" type="button" title="View transaction ledger, payment references, and uploaded receipts">
           🛡️ Audit Safe</button
-        ><button class="btn alt" id="menuManagerOpen" type="button">
+        ><button class="btn alt" id="menuManagerOpen" type="button" title="Add items, update prices, or mark drinks sold out">
           ☕ Manage Menu</button
-        ><button class="btn alt" id="snd" type="button">🔔 Sound on</button
-        ><button class="btn ghost" id="hist" type="button">Show finished</button
+        ><button class="btn alt" id="snd" type="button" title="Turn order arrival chimes on or off">🔔 Sound on</button
+        ><button class="btn ghost" id="desktopAlerts" type="button" title="Turn on browser pop-up notifications so new or 10-min delayed orders alert you even when using other tabs">
+          📣 Alerts</button
+        ><button class="btn ghost" id="hist" type="button" title="Show or hide finished and cancelled orders">Show finished</button
         ><button class="btn ghost" id="sim" type="button" hidden>
           ＋ Simulate order</button
+        ><button class="btn ghost" id="customerMenuBtn" type="button" title="Preview what customers see on the ordering menu">
+          👁️ Customer Menu</button
         ><button class="btn ghost" id="logout" type="button">Log out</button>
       </div>
+    </div>
+    <div class="barista-guide" id="baristaGuide" hidden>
+      <span><b>Quick guide:</b> Tap a card’s button (or drag it) across <b>New → Brewing → Ready → Finished</b>. Tap any ticket to check payment receipts or print. <b>📣 Alerts</b> sends real-time desktop pop-ups for new &amp; 10-min delayed orders even in other tabs.</span>
+      <button type="button" class="barista-guide-close" id="dismissBaristaGuide" aria-label="Dismiss guide">Got it ×</button>
     </div>
     <div class="layout">
       <main class="board" id="board"></main>
@@ -159,10 +167,50 @@
     <dialog id="detail"></dialog>
     <dialog id="receiptDlg">
       <div class="receipt-viewer">
-        <button class="x" type="button" id="closeReceipt" aria-label="Close">
-          ×
-        </button>
-        <img id="receiptImage" alt="Payment receipt" />
+        <header class="receipt-viewer-head">
+          <div class="receipt-viewer-brand">
+            <svg
+              viewBox="0 0 100 70"
+              fill="none"
+              stroke="#243326"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 40 50 4l44 36" />
+              <path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4" />
+              <path d="M50 24c-3-4 3-6 0-10" stroke="#b8863b" />
+            </svg>
+            <div class="receipt-viewer-meta" id="receiptMeta">
+              <b>Payment Receipt</b>
+            </div>
+          </div>
+          <div class="receipt-viewer-tools">
+            <button class="btn ghost receipt-tool-btn" type="button" id="receiptZoom">
+              🔍 Zoom
+            </button>
+            <a
+              class="btn ghost receipt-tool-btn"
+              id="receiptOpenTab"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              ↗ Open
+            </a>
+            <button class="x" type="button" id="closeReceipt" aria-label="Close">
+              ×
+            </button>
+          </div>
+        </header>
+        <div class="receipt-image-stage" id="receiptStage">
+          <img id="receiptImage" alt="Payment receipt" />
+          <div id="receiptFallback" class="receipt-fallback" hidden>
+            <strong>Could not load receipt image</strong>
+            <p>The uploaded image link may have expired or is temporarily unreachable.</p>
+          </div>
+        </div>
       </div>
     </dialog>
     <dialog id="menuDlg" class="menu-dialog">
@@ -202,6 +250,15 @@
             <label
               >Description<input id="menuAddDescription" maxlength="300"
             /></label>
+            <label
+              >Tag
+              <select id="menuAddTag">
+                <option value="">None</option>
+                <option value="best">★ Best seller</option>
+                <option value="sig">♛ Barista’s choice</option>
+                <option value="new">✨ New</option>
+              </select>
+            </label>
             <label
               >Base / Iced Price<input
                 id="menuAddPrice"
@@ -466,6 +523,44 @@
         <div class="audit-ledger" id="auditLedger"></div>
       </div>
     </dialog>
-    <script src="/kitchen/seller.js"></script>
+    <dialog id="customerViewDlg" class="customer-view-dialog">
+      <div class="customer-view-shell">
+        <header class="customer-view-head">
+          <div class="customer-view-brand">
+            <svg
+              viewBox="0 0 100 70"
+              fill="none"
+              stroke="#243326"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 40 50 4l44 36" />
+              <path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4" />
+              <path d="M50 24c-3-4 3-6 0-10" stroke="#b8863b" />
+            </svg>
+            <div>
+              <p class="menu-kicker">Customer POV Preview</p>
+              <h2>Silong Café Menu</h2>
+            </div>
+          </div>
+          <div class="customer-view-tools">
+            <button class="btn ghost receipt-tool-btn" type="button" id="refreshCustomerView">
+              ↻ Refresh
+            </button>
+            <button class="btn" type="button" id="closeCustomerView">
+              ← Back to Kitchen
+            </button>
+          </div>
+        </header>
+        <iframe
+          id="customerViewFrame"
+          class="customer-view-frame"
+          title="Customer Menu Preview"
+        ></iframe>
+      </div>
+    </dialog>
+    <script src="/kitchen/seller.js?v=20261208f"></script>
   </body>
 </html>
