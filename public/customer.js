@@ -697,83 +697,13 @@ function updateLiveBadge(connected) {
   const label = pill.querySelector("span:last-child");
   if (label) label.textContent = connected ? "Live updates" : "Reconnecting…";
 }
-function printHtmlWithFallback(html) {
-  let w = null;
-  try {
-    w = window.open("", "_blank", "width=380,height=660");
-  } catch (_) {}
-  if (w) {
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    setTimeout(() => w.print(), 250);
-    return;
-  }
-  const frame = document.createElement("iframe");
-  frame.style.position = "fixed";
-  frame.style.right = "0";
-  frame.style.bottom = "0";
-  frame.style.width = "0";
-  frame.style.height = "0";
-  frame.style.border = "0";
-  frame.setAttribute("aria-hidden", "true");
-  document.body.appendChild(frame);
-  const doc = frame.contentWindow?.document;
-  if (!doc) {
-    frame.remove();
-    toast("Your browser blocked printing. Try screenshot instead.", "warn");
-    return;
-  }
-  doc.open();
-  doc.write(html);
-  doc.close();
-  setTimeout(() => {
-    try {
-      frame.contentWindow.focus();
-      frame.contentWindow.print();
-    } catch (_) {
-      toast("Could not open print dialog.", "warn");
-    }
-    setTimeout(() => frame.remove(), 2000);
-  }, 250);
-}
-function buildCustomerReceiptHtml(j) {
-  const orderedAt = j.created_at
-    ? new Date(j.created_at).toLocaleString("en-PH", {
-        timeZone: "Asia/Manila",
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
-    : new Date().toLocaleString("en-PH", {
-        timeZone: "Asia/Manila",
-        dateStyle: "medium",
-        timeStyle: "short",
-      });
-  const payment = j.payment_method || "Cash";
-  const paymentText =
-    payment === "Cash"
-      ? "Cash (Pay at counter)"
-      : `${esc(payment)}${j.payment_provider ? ` · ${esc(j.payment_provider)}` : ""}`;
-  const itemsHtml = (j.items || [])
-    .map(
-      (it) =>
-        `<tr><td class="qty">${Number(it.qty) || 1}×</td><td><b>${esc(it.name)}</b><small>${esc(it.variant || "")}${it.addons ? " + " + esc(it.addons) : ""}</small></td><td class="amt">${peso((Number(it.qty) || 1) * (Number(it.unit_price) || 0))}</td></tr>`,
-    )
-    .join("");
-  const logoSvg = `<svg viewBox="0 0 100 70" width="74" height="52" fill="none" stroke="#243326" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-label="Silong Café logo"><path d="M6 40 50 4l44 36"/><path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4"/><path d="M50 24c-3-4 3-6 0-10" stroke="#b8863b"/></svg>`;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Silong Café Order Slip #${esc(j.order_no)}</title><style>
-    *{box-sizing:border-box}body{margin:0;background:#f6ead6;color:#4a3022;font:14px/1.4 Georgia,serif}.slip{width:84mm;max-width:100%;margin:0 auto;background:#fffaf0;padding:10mm 7mm}.brand{text-align:center;border-bottom:2px solid #b8863b;padding-bottom:8px}.brand svg{display:block;margin:0 auto 2px}.brand h1{margin:0;font:700 22px Cinzel,Georgia,serif;letter-spacing:.18em;color:#243326}.brand p{margin:2px 0;color:#b8863b;font-size:11px;letter-spacing:.28em}.brand .tagline{color:#c4703d;font-size:12px;letter-spacing:normal;font-style:italic}.meta{font-size:12px;padding:8px 0;border-bottom:1px dashed #dcc9a6}.no{font:700 24px Cinzel,Georgia,serif;color:#243326}table{width:100%;border-collapse:collapse}td{padding:6px 0;border-bottom:1px dashed #dcc9a6;vertical-align:top}td.qty{width:28px;font-weight:bold;color:#243326}td.amt{text-align:right;white-space:nowrap;font-weight:bold}td small{display:block;color:#7a5c48;font-size:11px}.notes{margin:8px 0;padding:6px 8px;background:#fff1d6;border-radius:6px;font-size:12px}.tot{display:flex;justify-content:space-between;font:700 17px Cinzel,Georgia,serif;color:#243326;padding:9px 0;border-top:2px solid #b8863b;margin-top:6px}.foot{text-align:center;font-size:11px;color:#7a5c48;margin-top:10px}@media print{@page{size:84mm auto;margin:0}body{background:#fff}.slip{padding:7mm 6mm}}
-  </style></head><body><article class="slip"><header class="brand">${logoSvg}<h1>SILONG</h1><p>CAFÉ · KANLUNGAN MULA SA PAGOD</p><p class="tagline">Every sip feels like rest.</p></header><div class="meta"><div class="no">Order #${esc(j.order_no)}</div><div>${esc(orderedAt)} (PHT)</div><div><b>${esc(j.customer)}</b> · ${esc(j.type || "Dine-in")}${j.table_no ? " · Table " + esc(j.table_no) : ""}</div><div><b>Payment:</b> ${paymentText}${j.reference_number ? ` · Ref: <b>${esc(j.reference_number)}</b>` : ""}</div></div><table>${itemsHtml}</table>${j.notes ? `<div class="notes"><b>Note:</b> ${esc(j.notes)}</div>` : ""}<div class="tot"><span>TOTAL</span><span>${peso(j.total)}</span></div><footer class="foot">Made with care, served from the Silong.<br>Customer Order Slip · Not an Official BIR Receipt</footer></article></body></html>`;
-}
 function renderOrderSummary(j) {
   const box = $("#d-items");
-  const printBtn = $("#printCustomerReceipt");
   if (!box) return;
   const items = Array.isArray(j.items) && j.items.length ? j.items : lastTrackedOrderData?.items || [];
   if (!items.length) {
     box.hidden = true;
     box.innerHTML = "";
-    if (printBtn) printBtn.hidden = true;
     return;
   }
   const timeLabel = j.created_at
@@ -789,7 +719,7 @@ function renderOrderSummary(j) {
   const payment = j.payment_method || "Cash";
   const metaRight =
     payment === "Cash"
-      ? "Cash (Counter)"
+      ? "Cash (at counter)"
       : `${esc(payment)}${j.payment_provider ? ` (${esc(j.payment_provider)})` : ""}`;
   const rows = items
     .map(
@@ -798,15 +728,13 @@ function renderOrderSummary(j) {
     )
     .join("");
   const refLine = j.reference_number
-    ? `<div class="order-summary-ref">Ref #: <code>${esc(j.reference_number)}</code>${j.ocr_verified ? " · ✓ Verified" : ""}</div>`
+    ? `<div class="order-summary-ref">Ref #: <code>${esc(j.reference_number)}</code></div>`
     : "";
   const notesLine = j.notes
     ? `<div class="order-summary-notes">📝 ${esc(j.notes)}</div>`
     : "";
-  const slipLogo = `<svg viewBox="0 0 100 70" fill="none" stroke="#243326" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 40 50 4l44 36"/><path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4"/><path d="M50 24c-3-4 3-6 0-10" stroke="#b8863b"/></svg>`;
   box.innerHTML = `
-    <div class="order-summary-brand">${slipLogo}<div><strong>SILONG CAFÉ</strong><small>Kanlungan mula sa pagod.</small></div></div>
-    <div class="order-summary-head"><strong>Order Slip #${esc(j.order_no)}</strong>${timeLabel ? `<span>${esc(timeLabel)}</span>` : ""}</div>
+    <div class="order-summary-head"><strong>Order Summary</strong>${timeLabel ? `<span>${esc(timeLabel)}</span>` : ""}</div>
     <div class="order-summary-meta"><span>${metaLeft}</span><span>${metaRight}</span></div>
     ${refLine}
     <ul>${rows}</ul>
@@ -814,7 +742,6 @@ function renderOrderSummary(j) {
     <div class="order-summary-total"><span>Total</span><span>${peso(j.total)}</span></div>
   `;
   box.hidden = false;
-  if (printBtn) printBtn.hidden = false;
 }
 function applyOrderUpdate(raw, show = false) {
   if (!raw || !raw.status) return;
@@ -994,12 +921,6 @@ $("#track").onclick = () => {
   unlockAudio();
   $("#doneDlg").showModal();
 };
-if ($("#printCustomerReceipt")) {
-  $("#printCustomerReceipt").onclick = () => {
-    if (!lastTrackedOrderData) return;
-    printHtmlWithFallback(buildCustomerReceiptHtml(lastTrackedOrderData));
-  };
-}
 if ($("#notifyBtn")) {
   $("#notifyBtn").onclick = async () => {
     unlockAudio();
@@ -1385,9 +1306,15 @@ $("#payment-providers").onclick = (e) => {
     if (extracted) {
       const input = $("f-reference");
       input.value = extracted;
-      receiptOcrVerified = true;
+      const amountMatched = hasMatchingAmountInText(lastScannedReceiptText, sum());
+      receiptOcrVerified = amountMatched;
       updateReferenceRules(true);
-      setUploadStatus(`${paymentProvider}: reference auto-filled and verified.`, "ok");
+      setUploadStatus(
+        amountMatched
+          ? `${paymentProvider}: reference & exact amount (${peso(sum())}) verified.`
+          : `${paymentProvider}: reference found, but ${peso(sum())} was not clearly read — staff will verify in app.`,
+        amountMatched ? "ok" : "",
+      );
       checkDuplicateReceiptProactively();
       return;
     }
@@ -1399,6 +1326,12 @@ $("#payment-providers").onclick = (e) => {
 
 $("#f-reference").oninput = (e) => {
   e.target.value = e.target.value.replace(/[\s-]/g, "").toUpperCase();
+  if (lastScannedReceiptText && e.target.value) {
+    const refInScan = lastScannedReceiptText.replace(/[^A-Z0-9]/g, "").includes(e.target.value);
+    receiptOcrVerified = refInScan && hasMatchingAmountInText(lastScannedReceiptText, sum());
+  } else {
+    receiptOcrVerified = false;
+  }
   updateReferenceRules();
 };
 $("#f-reference").onchange = () => checkDuplicateReceiptProactively();
@@ -1628,6 +1561,18 @@ function extractReferenceFromText(text, provider) {
   return fallbackCandidates[0] || "";
 }
 
+function hasMatchingAmountInText(text, expectedAmount) {
+  const target = Number(expectedAmount) || 0;
+  if (target <= 0 || !text) return false;
+  const cleaned = String(text).replace(/,/g, "");
+  const plain = String(target).replace(".", "\\.");
+  const withDecimals = target.toFixed(2).replace(".", "\\.");
+  return (
+    new RegExp(`(?:^|[^\\dA-Z]|PHP|₱)${plain}(?:\\.00)?(?:$|[^\\dA-Z])`, "i").test(cleaned) ||
+    new RegExp(`(?:^|[^\\dA-Z]|PHP|₱)${withDecimals}(?:$|[^\\dA-Z])`, "i").test(cleaned)
+  );
+}
+
 async function scanReceipt(file) {
   if (!window.Tesseract) return "";
   let worker = null;
@@ -1674,21 +1619,23 @@ async function scanReceipt(file) {
     }
     if (!extracted) extracted = extractReferenceFromText(text, provider);
 
+    const amountMatched = hasMatchingAmountInText(text, sum());
     if (extracted) {
       const input = $("f-reference");
       input.value = extracted;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
       updateReferenceRules(true);
-      receiptOcrVerified = true;
+      receiptOcrVerified = amountMatched;
     } else {
       receiptOcrVerified = false;
     }
 
     setUploadStatus(
-      receiptOcrVerified
-        ? `${provider || "Receipt"}: reference auto-filled and verified.`
-        : "Receipt scanned. Please verify the reference number.",
-      receiptOcrVerified ? "ok" : "",
+      extracted && amountMatched
+        ? `${provider || "Receipt"}: reference & exact amount (${peso(sum())}) verified.`
+        : extracted
+          ? `${provider || "Receipt"}: reference auto-filled, but ${peso(sum())} was not clearly matched — staff will verify in app.`
+          : "Receipt scanned. Please verify the reference number.",
+      extracted && amountMatched ? "ok" : "",
     );
     return text;
   } catch (_) {

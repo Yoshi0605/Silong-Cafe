@@ -14,6 +14,9 @@
 * {
   box-sizing: border-box;
 }
+[hidden] {
+  display: none !important;
+}
 body {
   margin: 0;
   font:
@@ -1463,6 +1466,9 @@ dialog {
   border-radius: 12px;
   font-size: 0.82rem;
   color: #5c402e;
+}
+.barista-guide[hidden] {
+  display: none !important;
 }
 .barista-guide b {
   color: var(--green);

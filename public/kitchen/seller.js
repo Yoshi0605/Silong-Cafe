@@ -196,7 +196,7 @@ function card(o) {
       : "";
   const ocrPill =
     payment !== "Cash"
-      ? `<span class="ocr-pill ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "✓ OCR Verified" : "⚠ Review Receipt"}</span>`
+      ? `<span class="ocr-pill ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "✓ Ref & Amount Matched" : `⚠ Verify ${peso(o.total)} in App`}</span>`
       : "";
   const badges =
     receipt || ocrPill ? `<div class="order-badges">${receipt}${ocrPill}</div>` : "";
@@ -250,7 +250,7 @@ function openDetail(id) {
   const payment = o.payment_method || "Cash";
   const ocrDetailBadge =
     payment !== "Cash"
-      ? ` <span class="ocr-pill ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "✓ OCR Verified" : "⚠ Review Receipt"}</span>`
+      ? ` <span class="ocr-pill ${o.ocr_verified ? "verified" : "manual"}">${o.ocr_verified ? "✓ Ref & Amount Matched" : `⚠ Verify ${peso(o.total)} in App`}</span>`
       : "";
   const d = $("detail");
   d.innerHTML = `<div class="sheet"><div class="ticket-brand" aria-label="Silong Café"><svg viewBox="0 0 100 70" width="64" height="46" fill="none" stroke="#243326" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 40 50 4l44 36"/><path d="M38 28h24v8a12 12 0 0 1-24 0zM62 30h4a4 4 0 0 1 0 9h-4M50 24c-3-4 3-6 0-10"/></svg><div><b>SILONG CAFÉ</b><small>Kanlungan mula sa pagod.</small></div></div><div class="hd"><span class="no">#${esc(o.order_no)}</span>${age(o)}</div>

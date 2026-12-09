@@ -12,6 +12,9 @@
 * {
   box-sizing: border-box;
 }
+[hidden] {
+  display: none !important;
+}
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 72px;
@@ -1266,34 +1269,6 @@ body.is-customer-preview .admin-signin {
   font-weight: 700;
   color: var(--green);
   font-size: 0.98rem;
-}
-.order-summary-brand {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding-bottom: 8px;
-  margin-bottom: 8px;
-  border-bottom: 1.5px solid var(--gold);
-  text-align: left;
-}
-.order-summary-brand svg {
-  width: 44px;
-  height: 32px;
-  flex-shrink: 0;
-}
-.order-summary-brand strong {
-  display: block;
-  font-family: Cinzel, Georgia, serif;
-  color: var(--green);
-  font-size: 0.92rem;
-  letter-spacing: 0.14em;
-}
-.order-summary-brand small {
-  display: block;
-  font-family: "Kaushan Script", cursive;
-  color: var(--rust);
-  font-size: 0.82rem;
 }
 .empty-action-btn {
   margin-top: 12px;
